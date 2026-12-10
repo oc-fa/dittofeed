@@ -876,12 +876,27 @@ export async function buildEventsFile(params: DownloadEventsRequest): Promise<{
   fileName: string;
   fileContent: string;
 }> {
-  // Get all events without pagination for CSV export
-  const { events } = await findManyEventsWithCount({
-    ...params,
-    limit: undefined, // Remove pagination to get all events
-    offset: undefined,
-  });
+  // Paginate across all matching events instead of silently capping at 100
+  const pageSize = 5000;
+  const maxExportRows = 100000;
+  const events: UserEventsWithTraits[] = [];
+  let offset = 0;
+
+  while (events.length < maxExportRows) {
+    const batch = await findUserEvents({
+      ...params,
+      limit: Math.min(pageSize, maxExportRows - events.length),
+      offset,
+    });
+    if (batch.length === 0) {
+      break;
+    }
+    events.push(...batch);
+    offset += batch.length;
+    if (batch.length < pageSize) {
+      break;
+    }
+  }
 
   // Transform events to CSV format
   const csvData = events.map((event) => ({

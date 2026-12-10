@@ -64,9 +64,15 @@ function applyTextStyles({
         }
         break;
       }
-      case "link":
-        styledText = `<a href="${mark.attrs?.href}" target="${mark.attrs?.target}" rel="${mark.attrs?.rel}" style="color: inherit; text-decoration: underline;">${styledText}</a>`;
+      case "link": {
+        const safeHref = sanitizeUrlAttr(mark.attrs?.href);
+        const safeTarget = escapeHtmlAttr(mark.attrs?.target ?? "_blank");
+        const safeRel = escapeHtmlAttr(
+          mark.attrs?.rel ?? "noopener noreferrer nofollow",
+        );
+        styledText = `<a href="${safeHref}" target="${safeTarget}" rel="${safeRel}" style="color: inherit; text-decoration: underline;">${styledText}</a>`;
         break;
+      }
       case "underline":
         styledText = `<u>${styledText}</u>`;
         break;
@@ -90,6 +96,41 @@ function applyTextStyles({
   });
 
   return { styledText, styles };
+}
+
+function escapeHtmlAttr(value: unknown): string {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function sanitizeUrlAttr(raw: unknown): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "#";
+  if (
+    /^(https?:\/\/|mailto:|tel:)/i.test(trimmed) ||
+    trimmed.startsWith("{{") ||
+    trimmed.startsWith("{%")
+  ) {
+    return escapeHtmlAttr(trimmed);
+  }
+  return "#";
+}
+
+function sanitizeImageUrlAttr(raw: unknown): string {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return "";
+  if (
+    /^https?:\/\//i.test(trimmed) ||
+    trimmed.startsWith("{{") ||
+    trimmed.startsWith("{%")
+  ) {
+    return escapeHtmlAttr(trimmed);
+  }
+  return "";
 }
 
 function toMjmlHelper({
@@ -299,7 +340,14 @@ function toMjmlHelper({
     }
     case "dfImage": {
       const { url, alt, width } = content.attrs as ImageAttributes;
-      return `<div style="margin-top: 48px; margin-bottom: 48px;"><img src="${url}" alt="${alt}" width="${width}px" style="display: block;"></img></div>`;
+      const safeSrc = sanitizeImageUrlAttr(url);
+      const safeAlt = escapeHtmlAttr(alt);
+      const numericWidth = Number(width);
+      const widthAttr =
+        Number.isFinite(numericWidth) && numericWidth > 0
+          ? ` width="${Math.round(numericWidth)}px"`
+          : "";
+      return `<div style="margin-top: 48px; margin-bottom: 48px;"><img src="${safeSrc}" alt="${safeAlt}"${widthAttr} style="display: block;"></img></div>`;
     }
     default:
       console.error("Unsupported node type", content.type, content);

@@ -477,6 +477,7 @@ export async function getJourneysStats({
 }): Promise<JourneyStats[]> {
   const qb = new ClickHouseQueryBuilder();
   const conditions: SQL[] = [
+    eq(dbJourney.workspaceId, workspaceId),
     not(eq(dbJourney.status, JourneyResourceStatusEnum.NotStarted)),
     isNotNull(dbJourney.definition),
   ];
@@ -549,42 +550,29 @@ export async function getJourneysStats({
   // journey id -> node id -> count
   const journeyNodeProcessedMap = new Map<string, Map<string, number>>();
 
-  const rowPromises: Promise<unknown>[] = [];
-  stream.on("data", (rows: Row[]) => {
-    rows.forEach((row: Row) => {
-      const promise = (async () => {
-        const json = await row.json();
-        const validated = schemaValidateWithErr(json, JourneyMessageStatsRow);
-        if (validated.isErr()) {
-          logger().error(
-            { workspaceId, err: validated.error },
-            "Failed to validate row from clickhouse for journey stats",
-          );
-          return;
-        }
-        const {
-          node_id: nodeId,
-          count,
-          journey_id: journeyId,
-        } = validated.value;
+  for await (const rows of stream as AsyncIterable<Row[]>) {
+    for (const row of rows) {
+      const json = await row.json();
+      const validated = schemaValidateWithErr(json, JourneyMessageStatsRow);
+      if (validated.isErr()) {
+        logger().error(
+          { workspaceId, err: validated.error },
+          "Failed to validate row from clickhouse for journey stats",
+        );
+        continue;
+      }
+      const {
+        node_id: nodeId,
+        count,
+        journey_id: journeyId,
+      } = validated.value;
 
-        const nodeMap =
-          journeyNodeProcessedMap.get(journeyId) ?? new Map<string, number>();
-        nodeMap.set(nodeId, parseInt(count));
-        journeyNodeProcessedMap.set(journeyId, nodeMap);
-      })();
-      rowPromises.push(promise);
-    });
-  });
-
-  await Promise.all([
-    new Promise((resolve) => {
-      stream.on("end", () => {
-        resolve(0);
-      });
-    }),
-    ...rowPromises,
-  ]);
+      const nodeMap =
+        journeyNodeProcessedMap.get(journeyId) ?? new Map<string, number>();
+      nodeMap.set(nodeId, parseInt(count));
+      journeyNodeProcessedMap.set(journeyId, nodeMap);
+    }
+  }
 
   const journeysStats: JourneyStats[] = [];
 
@@ -729,19 +717,30 @@ export function triggerEventEntryJourneysFactory({
   journeyCache: NodeCache;
   startKeyedJourneyImpl: typeof startKeyedUserJourney;
 }) {
-  return async function builtTriggerEventEntryJourneys({
-    workspaceId,
-    event: triggerEvent,
-    userId,
-  }: TriggerEventEntryJourneysOptions): Promise<void> {
-    let journeyDetails: EventTriggerJourneyDetails[] | undefined =
-      journeyCache.get(workspaceId);
+  const inFlightLoads = new Map<
+    string,
+    Promise<EventTriggerJourneyDetails[]>
+  >();
 
-    if (!journeyDetails) {
+  async function loadWorkspaceEventJourneys(
+    workspaceId: string,
+  ): Promise<EventTriggerJourneyDetails[]> {
+    const cached: EventTriggerJourneyDetails[] | undefined =
+      journeyCache.get(workspaceId);
+    if (cached) {
+      return cached;
+    }
+
+    const existingPromise = inFlightLoads.get(workspaceId);
+    if (existingPromise) {
+      return existingPromise;
+    }
+
+    const loadPromise = (async () => {
       const allJourneys = await db().query.journey.findMany({
         where: eq(dbJourney.workspaceId, workspaceId),
       });
-      journeyDetails = allJourneys.flatMap((j) => {
+      const details = allJourneys.flatMap((j) => {
         const result = toJourneyResource(j);
         if (result.isErr()) {
           logger().error(
@@ -767,8 +766,22 @@ export function triggerEventEntryJourneysFactory({
           journeyName: journey.name,
         };
       });
-      journeyCache.set(workspaceId, journeyDetails);
-    }
+      journeyCache.set(workspaceId, details);
+      return details;
+    })().finally(() => {
+      inFlightLoads.delete(workspaceId);
+    });
+
+    inFlightLoads.set(workspaceId, loadPromise);
+    return loadPromise;
+  }
+
+  return async function builtTriggerEventEntryJourneys({
+    workspaceId,
+    event: triggerEvent,
+    userId,
+  }: TriggerEventEntryJourneysOptions): Promise<void> {
+    const journeyDetails = await loadWorkspaceEventJourneys(workspaceId);
 
     const starts: Promise<unknown>[] = journeyDetails.flatMap(
       ({ journeyId, journeyName, event: journeyEvent, definition }) => {
@@ -1244,6 +1257,7 @@ export async function upsertJourney(
       ],
     });
   }
+  EVENT_TRIGGER_JOURNEY_CACHE.del(workspaceId);
   return ok(resource);
 }
 
@@ -1258,6 +1272,7 @@ export async function deleteJourney(
   if (!journey) {
     return null;
   }
+  EVENT_TRIGGER_JOURNEY_CACHE.del(workspaceId);
   return journey;
 }
 

@@ -1,7 +1,7 @@
 import { Box, Drawer, useMediaQuery } from "@mui/material";
 // material-ui
 import { useTheme } from "@mui/material/styles";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 
 import { drawerWidth } from "../config";
 // project import
@@ -18,7 +18,15 @@ function MainDrawer({
   handleDrawerToggle: () => void;
 }) {
   const theme = useTheme();
-  const matchDownMD = useMediaQuery(theme.breakpoints.down("lg"));
+  const matchDownMD = useMediaQuery(theme.breakpoints.down("md"));
+
+  useEffect(() => {
+    if (matchDownMD && open) {
+      handleDrawerToggle();
+    }
+    // Only auto-collapse when transitioning into a narrow viewport
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [matchDownMD]);
 
   // responsive drawer container
 
@@ -44,7 +52,7 @@ function MainDrawer({
           onClose={handleDrawerToggle}
           ModalProps={{ keepMounted: true }}
           sx={{
-            display: { xs: "block", lg: "none" },
+            display: { xs: "block", md: "none" },
             "& .MuiDrawer-paper": {
               boxSizing: "border-box",
               width: drawerWidth,

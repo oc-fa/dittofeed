@@ -60,6 +60,16 @@ export function generateSecureKey(length = 32): string {
   return crypto.randomBytes(length).toString("hex");
 }
 
+/**
+ * Constant-time string comparison using SHA-256 digests and crypto.timingSafeEqual,
+ * preventing timing side-channels even when candidate lengths differ.
+ */
+export function constantTimeEqual(a: string, b: string): boolean {
+  const hashA = crypto.createHash("sha256").update(a, "utf8").digest();
+  const hashB = crypto.createHash("sha256").update(b, "utf8").digest();
+  return crypto.timingSafeEqual(new Uint8Array(hashA), new Uint8Array(hashB));
+}
+
 export function trimTo32Bytes(base64String: string): string {
   // Decode the base64 string back to a Buffer
   const buffer = Buffer.from(base64String, "base64");

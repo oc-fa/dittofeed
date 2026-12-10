@@ -437,6 +437,19 @@ export async function isRunnable({
     },
     "previous exit event found, checking if journey is runnable",
   );
+  if (!journey) {
+    logger().debug({ journeyId }, "journey not found, journey is not runnable");
+    return false;
+  }
+  if (workspaceId && workspace?.status !== "Active") {
+    logger().debug(
+      {
+        workspace: workspace ?? "missing",
+      },
+      "workspace is not active, journey is not runnable",
+    );
+    return false;
+  }
   if (!previousExitEvent) {
     return true;
   }
@@ -447,7 +460,7 @@ export async function isRunnable({
     },
     "previous exit event found, checking if journey is runnable",
   );
-  const canRunMultiple = !!journey?.canRunMultiple;
+  const canRunMultiple = !!journey.canRunMultiple;
   if (!canRunMultiple) {
     logger().debug(
       {
@@ -456,15 +469,6 @@ export async function isRunnable({
       },
       "can run multiple is false, journey is not runnable",
     );
-  }
-  if (workspace?.status !== "Active") {
-    logger().debug(
-      {
-        workspace: workspace ?? "missing",
-      },
-      "workspace is not active, journey is not runnable",
-    );
-    return false;
   }
   return canRunMultiple;
 }

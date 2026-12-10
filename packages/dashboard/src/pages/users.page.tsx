@@ -8,6 +8,7 @@ import { useRouter } from "next/router";
 import React, { useMemo } from "react";
 
 import DashboardContent from "../components/dashboardContent";
+import UserGuideLink from "../components/userGuide/userGuideLink";
 import UsersTableV2, {
   usersTablePaginationHandler,
 } from "../components/usersTableV2";
@@ -48,8 +49,9 @@ export default function SegmentUsers() {
           backgroundColor: theme.palette.grey[100],
         }}
       >
-        <Stack direction="row">
+        <Stack direction="row" spacing={1.5} alignItems="center">
           <Typography variant="h4">Users</Typography>
+          <UserGuideLink slug="groups" label="Users & Groups Guide" />
         </Stack>
         <UsersTableV2
           {...queryParams}

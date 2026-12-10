@@ -9,6 +9,8 @@ import {
   defaultSmsProvider,
   emailProvider,
   emailTemplate,
+  emailWarmupConfig,
+  emailWarmupCounter,
   feature,
   integration,
   journey,
@@ -112,6 +114,11 @@ export const emailProviderRelations = relations(
       references: [secret.id],
     }),
     defaultEmailProviders: many(defaultEmailProvider),
+    warmupConfig: one(emailWarmupConfig, {
+      fields: [emailProvider.id],
+      references: [emailWarmupConfig.emailProviderId],
+    }),
+    warmupCounters: many(emailWarmupCounter),
   }),
 );
 
@@ -365,6 +372,34 @@ export const workspaceOccupantSettingRelations = relations(
     secret: one(secret, {
       fields: [workspaceOccupantSetting.secretId],
       references: [secret.id],
+    }),
+  }),
+);
+
+export const emailWarmupConfigRelations = relations(
+  emailWarmupConfig,
+  ({ one }) => ({
+    workspace: one(workspace, {
+      fields: [emailWarmupConfig.workspaceId],
+      references: [workspace.id],
+    }),
+    emailProvider: one(emailProvider, {
+      fields: [emailWarmupConfig.emailProviderId],
+      references: [emailProvider.id],
+    }),
+  }),
+);
+
+export const emailWarmupCounterRelations = relations(
+  emailWarmupCounter,
+  ({ one }) => ({
+    workspace: one(workspace, {
+      fields: [emailWarmupCounter.workspaceId],
+      references: [workspace.id],
+    }),
+    emailProvider: one(emailProvider, {
+      fields: [emailWarmupCounter.emailProviderId],
+      references: [emailProvider.id],
     }),
   }),
 );

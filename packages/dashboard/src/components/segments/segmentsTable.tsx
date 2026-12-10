@@ -1,3 +1,4 @@
+import UserGuideLink from "../userGuide/userGuideLink";
 import {
   Add as AddIcon,
   ArrowDownward,
@@ -615,7 +616,10 @@ export function SegmentsTable({
           justifyContent="space-between"
           alignItems="center"
         >
-          <Typography variant="h4">Segments</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Typography variant="h4">Segments</Typography>
+            <UserGuideLink slug="segments" label="Segments Guide" />
+          </Stack>
           <Stack direction="row" spacing={1} alignItems="center">
             <Tooltip title="download user segments" placement="right" arrow>
               <LoadingButton

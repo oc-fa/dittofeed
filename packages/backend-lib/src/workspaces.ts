@@ -22,6 +22,10 @@ import {
 } from "./types";
 import logger from "./logger";
 
+function msToClickhouseSeconds(ms?: number): number | undefined {
+  return ms !== undefined ? Math.max(1, Math.ceil(ms / 1000)) : undefined;
+}
+
 // Move workspace user events and related CH data to cold storage (local table placeholder)
 export async function coldStoreWorkspaceEvents({
   workspaceId,
@@ -33,50 +37,57 @@ export async function coldStoreWorkspaceEvents({
   const chClient = createClickhouseClient({
     requestTimeout: config().clickhouseColdStorageRequestTimeout,
   });
-
-  // Copy events to cold storage
-  logger().info({ workspaceId }, "Cold storage: copying events to cold storage");
-  await chCommand(
-    {
-      query: `
-      INSERT INTO user_events_cold_storage (message_raw, processing_time, workspace_id, message_id, server_time)
-      SELECT message_raw, processing_time, workspace_id, message_id, server_time
-      FROM user_events_v2
-      WHERE workspace_id = ${ws}
-    `,
-      query_params: qb.getQueries(),
-      clickhouse_settings: {
-        max_execution_time: config().clickhouseColdStorageMaxExecutionTime,
-      },
-    },
-    { clickhouseClient: chClient },
+  const maxExecutionTimeSec = msToClickhouseSeconds(
+    config().clickhouseColdStorageMaxExecutionTime,
   );
 
-  // Delete hot data (async deletes)
-  logger().info({ workspaceId }, "Cold storage: deleting hot user_events_v2");
-  logger().info({ workspaceId }, "Cold storage: deleting hot internal_events");
-  await Promise.all([
-    chCommand(
+  try {
+    // Copy events to cold storage
+    logger().info({ workspaceId }, "Cold storage: copying events to cold storage");
+    await chCommand(
       {
-        query: `DELETE FROM user_events_v2 WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
+        query: `
+        INSERT INTO user_events_cold_storage (message_raw, processing_time, workspace_id, message_id, server_time)
+        SELECT message_raw, processing_time, workspace_id, message_id, server_time
+        FROM user_events_v2
+        WHERE workspace_id = ${ws}
+      `,
         query_params: qb.getQueries(),
         clickhouse_settings: {
-          max_execution_time: config().clickhouseColdStorageMaxExecutionTime,
+          max_execution_time: maxExecutionTimeSec,
         },
       },
       { clickhouseClient: chClient },
-    ),
-    chCommand(
-      {
-        query: `DELETE FROM internal_events WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
-        query_params: qb.getQueries(),
-        clickhouse_settings: {
-          max_execution_time: config().clickhouseColdStorageMaxExecutionTime,
+    );
+
+    // Delete hot data (async deletes)
+    logger().info({ workspaceId }, "Cold storage: deleting hot user_events_v2");
+    logger().info({ workspaceId }, "Cold storage: deleting hot internal_events");
+    await Promise.all([
+      chCommand(
+        {
+          query: `DELETE FROM user_events_v2 WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
+          query_params: qb.getQueries(),
+          clickhouse_settings: {
+            max_execution_time: maxExecutionTimeSec,
+          },
         },
-      },
-      { clickhouseClient: chClient },
-    ),
-  ]);
+        { clickhouseClient: chClient },
+      ),
+      chCommand(
+        {
+          query: `DELETE FROM internal_events WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
+          query_params: qb.getQueries(),
+          clickhouse_settings: {
+            max_execution_time: maxExecutionTimeSec,
+          },
+        },
+        { clickhouseClient: chClient },
+      ),
+    ]);
+  } finally {
+    await chClient.close();
+  }
 }
 
 // Restore workspace user events and related CH data from cold storage (local table placeholder)
@@ -90,37 +101,44 @@ export async function restoreWorkspaceEvents({
   const chClient = createClickhouseClient({
     requestTimeout: config().clickhouseColdStorageRequestTimeout,
   });
-
-  // Restore from cold storage into hot table; MV will repopulate internal_events
-  logger().info({ workspaceId }, "Cold storage: restoring events from cold storage");
-  await chCommand(
-    {
-      query: `
-      INSERT INTO user_events_v2 (message_raw, processing_time, workspace_id, message_id, server_time)
-      SELECT message_raw, processing_time, workspace_id, message_id, server_time
-      FROM user_events_cold_storage
-      WHERE workspace_id = ${ws}
-    `,
-      query_params: qb.getQueries(),
-      clickhouse_settings: {
-        max_execution_time: config().clickhouseColdStorageMaxExecutionTime,
-      },
-    },
-    { clickhouseClient: chClient },
+  const maxExecutionTimeSec = msToClickhouseSeconds(
+    config().clickhouseColdStorageMaxExecutionTime,
   );
 
-  // Delete cold storage rows for this workspace (async delete)
-  logger().info({ workspaceId }, "Cold storage: deleting restored rows from cold storage");
-  await chCommand(
-    {
-      query: `DELETE FROM user_events_cold_storage WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
-      query_params: qb.getQueries(),
-      clickhouse_settings: {
-        max_execution_time: config().clickhouseColdStorageMaxExecutionTime,
+  try {
+    // Restore from cold storage into hot table; MV will repopulate internal_events
+    logger().info({ workspaceId }, "Cold storage: restoring events from cold storage");
+    await chCommand(
+      {
+        query: `
+        INSERT INTO user_events_v2 (message_raw, processing_time, workspace_id, message_id, server_time)
+        SELECT message_raw, processing_time, workspace_id, message_id, server_time
+        FROM user_events_cold_storage
+        WHERE workspace_id = ${ws}
+      `,
+        query_params: qb.getQueries(),
+        clickhouse_settings: {
+          max_execution_time: maxExecutionTimeSec,
+        },
       },
-    },
-    { clickhouseClient: chClient },
-  );
+      { clickhouseClient: chClient },
+    );
+
+    // Delete cold storage rows for this workspace (async delete)
+    logger().info({ workspaceId }, "Cold storage: deleting restored rows from cold storage");
+    await chCommand(
+      {
+        query: `DELETE FROM user_events_cold_storage WHERE workspace_id = ${ws} settings mutations_sync = 0, lightweight_deletes_sync = 0;`,
+        query_params: qb.getQueries(),
+        clickhouse_settings: {
+          max_execution_time: maxExecutionTimeSec,
+        },
+      },
+      { clickhouseClient: chClient },
+    );
+  } finally {
+    await chClient.close();
+  }
 }
 
 export enum TombstoneWorkspaceErrorType {

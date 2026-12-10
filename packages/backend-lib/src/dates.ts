@@ -53,7 +53,14 @@ export function findNextLocalizedTimeInner({
     timezone = DEFAULT_TIMEZONE;
   }
 
-  const offset = getTimezoneOffset(timezone, now);
+  let offset = getTimezoneOffset(timezone, now);
+  if (Number.isNaN(offset)) {
+    const fallbackTz = defaultTimezone ?? DEFAULT_TIMEZONE;
+    offset = getTimezoneOffset(fallbackTz, now);
+    if (Number.isNaN(offset)) {
+      offset = 0;
+    }
+  }
   const zoned = offset + now;
 
   let adjusted = new Date(zoned);
@@ -65,10 +72,7 @@ export function findNextLocalizedTimeInner({
 
   for (let i = 0; i < 8; i++) {
     const local = adjusted.getTime() - offset;
-    if (
-      adjusted.getTime() > zoned &&
-      allowedDays.has(new Date(local).getUTCDay())
-    ) {
+    if (adjusted.getTime() > zoned && allowedDays.has(adjusted.getUTCDay())) {
       return local;
     }
     adjusted = add(adjusted, { days: 1 });

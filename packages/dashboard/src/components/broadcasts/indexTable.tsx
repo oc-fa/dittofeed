@@ -1,3 +1,4 @@
+import UserGuideLink from "../userGuide/userGuideLink";
 import {
   Add as AddIcon,
   Archive as ArchiveIcon,
@@ -539,7 +540,10 @@ export default function BroadcastsTable() {
           justifyContent="space-between"
           alignItems="center"
         >
-          <Typography variant="h4">Broadcasts</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Typography variant="h4">Broadcasts</Typography>
+            <UserGuideLink slug="broadcasts" label="Broadcasts Guide" />
+          </Stack>
           <Stack direction="row" spacing={1} alignItems="center">
             <FormControlLabel
               control={

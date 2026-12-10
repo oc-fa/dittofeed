@@ -22,6 +22,8 @@ import {
   SubscriptionParams,
 } from "isomorphic-lib/src/types";
 
+import { getRequestContextFastify } from "../buildApp/requestContext";
+
 export default async function subscriptionManagementController(
   fastify: FastifyInstance,
 ) {
@@ -110,6 +112,15 @@ export default async function subscriptionManagementController(
       const error = errorParam === "true";
       const previewSubmitted = previewSubmittedParam === "true";
 
+      if (isPreview) {
+        const rc = await getRequestContextFastify(request);
+        if (rc.isErr() || rc.value.workspace.id !== workspaceId) {
+          return reply.status(401).send({
+            message: "Unauthorized",
+          });
+        }
+      }
+
       // Look up user and workspace
       const [userLookupResult, workspace] = await Promise.all([
         isPreview
@@ -160,7 +171,10 @@ export default async function subscriptionManagementController(
       if (subscriptionGroupId) {
         const targetSubscriptionGroup =
           await db().query.subscriptionGroup.findFirst({
-            where: eq(schema.subscriptionGroup.id, subscriptionGroupId),
+            where: and(
+              eq(schema.subscriptionGroup.id, subscriptionGroupId),
+              eq(schema.subscriptionGroup.workspaceId, workspaceId),
+            ),
           });
 
         changedSubscriptionChannel = targetSubscriptionGroup?.channel;

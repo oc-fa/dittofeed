@@ -362,9 +362,17 @@ export default async function segmentsController(fastify: FastifyInstance) {
       const [rows, segment] = await Promise.all([
         csvPromise,
         db().query.segment.findFirst({
-          where: eq(schema.segment.id, segmentId),
+          where: and(
+            eq(schema.segment.id, segmentId),
+            eq(schema.segment.workspaceId, workspaceId),
+          ),
         }),
       ]);
+      if (!segment) {
+        return reply.status(404).send({
+          message: "segment not found in workspace",
+        });
+      }
       const definitionResult = schemaValidateWithErr(
         segment?.definition,
         SegmentDefinition,
@@ -377,7 +385,9 @@ export default async function segmentsController(fastify: FastifyInstance) {
           },
           "segment definition is invalid",
         );
-        return reply.status(500);
+        return reply.status(500).send({
+          message: "segment definition is invalid",
+        });
       }
       const definition = definitionResult.value;
       if (definition.entryNode.type !== SegmentNodeType.Manual) {

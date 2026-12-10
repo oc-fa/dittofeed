@@ -141,6 +141,7 @@ export const SlashCommand = Extension.create({
           let component: any;
 
           let scrollHandler: (() => void) | null = null;
+          let latestGetReferenceClientRect: (() => DOMRect) | null = null;
 
           return {
             onStart: (props: SuggestionProps) => {
@@ -150,8 +151,6 @@ export const SlashCommand = Extension.create({
               });
 
               const { view } = props.editor;
-
-              const editorNode = view.dom as HTMLElement;
 
               const getReferenceClientRect = () => {
                 if (!props.clientRect) {
@@ -178,15 +177,17 @@ export const SlashCommand = Extension.create({
                   yPos = rect.y - diff;
                 }
 
-                // Account for when the editor is bound inside a container that doesn't go all the way to the edge of the screen
-                const editorXOffset = editorNode.getBoundingClientRect().x;
                 return new DOMRect(rect.x, yPos, rect.width, rect.height);
               };
 
+              latestGetReferenceClientRect = getReferenceClientRect;
+
               scrollHandler = () => {
-                popup?.[0].setProps({
-                  getReferenceClientRect,
-                });
+                if (latestGetReferenceClientRect) {
+                  popup?.[0].setProps({
+                    getReferenceClientRect: latestGetReferenceClientRect,
+                  });
+                }
               };
 
               view.dom.parentElement?.addEventListener("scroll", scrollHandler);
@@ -203,10 +204,6 @@ export const SlashCommand = Extension.create({
             onUpdate(props: SuggestionProps) {
               component.updateProps(props);
 
-              const { view } = props.editor;
-
-              const editorNode = view.dom as HTMLElement;
-
               const getReferenceClientRect = () => {
                 if (!props.clientRect) {
                   return props.editor.storage[extensionName].rect;
@@ -222,13 +219,7 @@ export const SlashCommand = Extension.create({
                 return new DOMRect(rect.x, rect.y, rect.width, rect.height);
               };
 
-              let scrollHandler = () => {
-                popup?.[0].setProps({
-                  getReferenceClientRect,
-                });
-              };
-
-              view.dom.parentElement?.addEventListener("scroll", scrollHandler);
+              latestGetReferenceClientRect = getReferenceClientRect;
 
               // eslint-disable-next-line no-param-reassign
               props.editor.storage[extensionName].rect = props.clientRect

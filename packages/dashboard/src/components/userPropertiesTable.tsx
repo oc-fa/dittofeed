@@ -1,3 +1,4 @@
+import UserGuideLink from "./userGuide/userGuideLink";
 import {
   Add as AddIcon,
   ArrowDownward,
@@ -57,6 +58,7 @@ import {
 } from "@tanstack/react-table";
 import formatDistanceToNow from "date-fns/formatDistanceToNow";
 import protectedUserProperties from "isomorphic-lib/src/protectedUserProperties";
+import { generateUserPropertyExampleValue } from "isomorphic-lib/src/userProperties";
 import {
   ComputedPropertyPeriod,
   DuplicateResourceTypeEnum,
@@ -443,14 +445,20 @@ export default function UserPropertiesTable({
 
   const handleCreateUserProperty = () => {
     if (userPropertyName.trim() && !createUserPropertyMutation.isPending) {
+      const trimmedName = userPropertyName.trim();
       const newUserPropertyId = uuid();
+      const definition = {
+        type: UserPropertyDefinitionType.Trait as const,
+        path: trimmedName,
+      };
       createUserPropertyMutation.mutate({
         id: newUserPropertyId,
-        name: userPropertyName.trim(),
-        definition: {
-          type: UserPropertyDefinitionType.Trait,
-          path: userPropertyName.trim(),
-        },
+        name: trimmedName,
+        definition,
+        exampleValue: generateUserPropertyExampleValue({
+          name: trimmedName,
+          definition,
+        }),
       });
     }
   };
@@ -545,7 +553,10 @@ export default function UserPropertiesTable({
           justifyContent="space-between"
           alignItems="center"
         >
-          <Typography variant="h4">User Properties</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Typography variant="h4">User Properties</Typography>
+            <UserGuideLink slug="user-properties" label="User Properties Guide" />
+          </Stack>
           <Button
             variant="contained"
             onClick={() => setDialogOpen(true)}

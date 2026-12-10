@@ -16,10 +16,13 @@ export function LinkPreviewPanel({
   onEdit,
   url,
 }: LinkPreviewPanelProps) {
+  const safeHref = /^(https?:\/\/|mailto:|tel:)/i.test(url.trim())
+    ? url.trim()
+    : "#";
   return (
     <Surface className="flex items-center gap-2 p-2">
       <a
-        href={url}
+        href={safeHref}
         target="_blank"
         rel="noopener noreferrer"
         className="text-sm underline break-all"

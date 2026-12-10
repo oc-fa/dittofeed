@@ -350,7 +350,7 @@ export async function getEventCountInPeriod({
   const query = `SELECT count() AS cnt FROM user_events_v2 WHERE workspace_id = ${qb.addQueryValue(
     workspaceId,
     "String",
-  )} AND processing_time => toDateTime64(${qb.addQueryValue(
+  )} AND processing_time >= toDateTime64(${qb.addQueryValue(
     Math.floor(period / 1000),
     "Int64",
   )}, 3)`;

@@ -233,6 +233,10 @@ export async function broadcastWorkflowV2({
             broadcastId,
           });
           await updateStatus("Paused");
+          // If this was the final batch, wait until resumed or cancelled before exiting
+          if (nextCursor == null) {
+            await wf.condition(() => status !== "Paused");
+          }
         }
 
         let sleepTime = 0;
@@ -333,7 +337,10 @@ export async function broadcastWorkflowV2({
                 workspaceId,
                 broadcastId,
               });
-              await sleep(sleepTime);
+              await wf.condition(() => status === "Cancelled", sleepTime);
+            }
+            if ((status as BroadcastV2Status) === "Cancelled") {
+              return;
             }
 
             await updateStatus("Running");
@@ -366,7 +373,10 @@ export async function broadcastWorkflowV2({
                 broadcastId,
               },
             );
-            await sleep(sleepTime);
+            await wf.condition(() => status === "Cancelled", sleepTime);
+          }
+          if ((status as BroadcastV2Status) === "Cancelled") {
+            return;
           }
 
           await updateStatus("Running");
@@ -397,7 +407,9 @@ export async function broadcastWorkflowV2({
       });
     }
 
-    await updateStatus("Completed");
+    if ((status as BroadcastV2Status) === "Running") {
+      await updateStatus("Completed");
+    }
 
     logger.info("broadcast completed", {
       currentTime: new Date().toISOString(),

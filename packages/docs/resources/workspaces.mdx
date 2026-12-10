@@ -1,4 +1,37 @@
 ---
 title: "Workspaces"
-description: "How data is isolated in Dittofeed."
+description: "How data, users, messaging channels, and settings are isolated in Dittofeed."
 ---
+
+A **Workspace** is the primary tenant boundary in Dittofeed. Every customer-facing resource—users, events, segments, user properties, message templates, broadcasts, journeys, subscription groups, secrets, and outbound email channels—is strictly scoped to a `workspaceId`.
+
+## What Lives Inside a Workspace
+
+| Resource | Scope & Isolation |
+| --- | --- |
+| **Users & Events** | Event streams ingested via `identify`, `track`, `page`, `screen`, and `group` are stored and queried strictly within their `workspaceId`. |
+| **Segments & User Properties** | Computed periodically per workspace against that workspace's ClickHouse event history and Postgres state. |
+| **Templates, Journeys & Broadcasts** | Messaging workflows and rendered templates execute inside a single workspace context. |
+| **Outbound Email Channels & IP Warming** | Multiple accounts of SendGrid, Postmark, Amazon SES, Resend, Mailchimp, or SMTP can be configured per workspace, each with isolated credentials and Day 1–30 domain warmup counters. |
+| **Secrets, Write Keys & Admin API Keys** | Credentials and API keys are scoped to their workspace and never shared across unrelated tenants. |
+
+## Workspace Hierarchy & Multi-Tenancy
+
+Dittofeed supports both single-workspace self-hosted deployments and multi-tenant workspace topologies:
+
+- **Root Workspaces:** Standalone workspaces with their own users, providers, and secrets.
+- **Parent / Child Workspaces:** In multi-tenant deployments, a child workspace can optionally inherit parent workspace messaging providers if no child-level default provider is configured, while keeping its own user data and analytics isolated.
+
+<Note>
+Every database query and API mutation on outbound email providers, secrets, and warmup counters enforces `workspaceId` filtering so accounts in one workspace cannot view, modify, or consume quota belonging to another workspace.
+</Note>
+
+## Configuring a Workspace
+
+1. Open **Settings** from the workspace menu to configure default messaging providers, write keys, admin API keys, and integrations.
+2. Open **Email Channels** under **Messaging** in the left sidebar to configure multiple outbound email accounts and Day 1–30 per-domain IP warming schedules.
+3. Use **Mailpit** under **Support** in local development environments to inspect captured outbound SMTP test emails.
+
+<Card title="Outbound Email Channels & IP Warming" href="/resources/email-channels">
+  Configure multiple SendGrid, Postmark, SES, Resend, Mailchimp, or SMTP accounts per workspace with Day 1–30 per-domain IP warming schedules and live UTC pacing counters.
+</Card>

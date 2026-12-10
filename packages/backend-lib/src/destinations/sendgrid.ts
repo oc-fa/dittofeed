@@ -1,5 +1,5 @@
 import responseError from "@sendgrid/helpers/classes/response-error";
-import sendgridMail from "@sendgrid/mail";
+import sendgridMail, { MailService } from "@sendgrid/mail";
 import { and, eq } from "drizzle-orm";
 import { SecretNames } from "isomorphic-lib/src/constants";
 import {
@@ -49,12 +49,15 @@ export async function sendMail({
 }): Promise<
   Result<sendgridMail.ClientResponse | null, sendgridMail.ResponseError>
 > {
-  sendgridMail.setApiKey(apiKey);
+  // Instantiate an isolated MailService per send so concurrent multi-account
+  // or multi-workspace sends never overwrite a shared singleton API key.
+  const client = new MailService();
+  client.setApiKey(apiKey);
 
   return ResultAsync.fromPromise(
-    sendgridMail.send(mailData),
+    client.send(mailData),
     guardResponseError,
-  ).map((resultArray) => resultArray[0]);
+  ).map((resultArray) => resultArray[0] ?? null);
 }
 
 type RelevantSendgridFields = Pick<

@@ -80,6 +80,7 @@ function PreviewIframe({ body }: { body?: string }) {
   return (
     <iframe
       srcDoc={newBody}
+      sandbox=""
       title="email-body-preview"
       style={{
         border: "none",

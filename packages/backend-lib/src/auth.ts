@@ -1,11 +1,12 @@
 import { randomUUID } from "crypto";
 import { and, eq } from "drizzle-orm";
-import { createDecoder } from "fast-jwt";
+import { createVerifier } from "fast-jwt";
 import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import { err, ok, Result } from "neverthrow";
 import { validate } from "uuid";
 
-import { generateSecureKey } from "./crypto";
+import config from "./config";
+import { constantTimeEqual, generateSecureKey } from "./crypto";
 import { db } from "./db";
 import {
   secret as dbSecret,
@@ -20,16 +21,50 @@ import {
   WriteKeyResource,
 } from "./types";
 
-const decoder = createDecoder();
+let cachedVerifierKey: string | undefined;
+let cachedVerifier: ((token: string) => unknown) | null = null;
 
-export function decodeJwtHeader(header: string): OpenIdProfile | null {
-  const bearerToken = header.replace("Bearer ", "");
-  const decoded: unknown | null = bearerToken ? decoder(bearerToken) : null;
-
-  if (!decoded) {
+function getJwtVerifier(): ((token: string) => unknown) | null {
+  const { oidcTokenPublicKey } = config();
+  if (!oidcTokenPublicKey) {
     return null;
   }
-  const result = schemaValidate(decoded, OpenIdProfile);
+  if (cachedVerifier && cachedVerifierKey === oidcTokenPublicKey) {
+    return cachedVerifier;
+  }
+  cachedVerifierKey = oidcTokenPublicKey;
+  cachedVerifier = createVerifier({
+    key: oidcTokenPublicKey,
+  });
+  return cachedVerifier;
+}
+
+export function decodeJwtHeader(header: string): OpenIdProfile | null {
+  const bearerToken = header.startsWith("Bearer ")
+    ? header.slice("Bearer ".length).trim()
+    : header.trim();
+  if (!bearerToken) {
+    return null;
+  }
+  const verifier = getJwtVerifier();
+  if (!verifier) {
+    logger().error(
+      "OIDC_TOKEN_PUBLIC_KEY is not configured; refusing to accept unverified JWT.",
+    );
+    return null;
+  }
+  let verified: unknown;
+  try {
+    verified = verifier(bearerToken);
+  } catch (e) {
+    logger().debug({ err: e }, "JWT signature/claims verification failed");
+    return null;
+  }
+
+  if (!verified) {
+    return null;
+  }
+  const result = schemaValidate(verified, OpenIdProfile);
   if (result.isErr()) {
     return null;
   }
@@ -91,27 +126,28 @@ export async function validateWriteKey({
   // Split the writeKey into secretKeyId and secretKeyValue
   const [secretKeyId, secretKeyValue] = decodedWriteKey.split(":");
 
-  if (!secretKeyId || !validate(secretKeyId)) {
+  if (!secretKeyId || !secretKeyValue || !validate(secretKeyId)) {
     return err("InvalidWriteKey");
   }
 
-  const writeKeySecret = await db().query.secret.findFirst({
-    where: eq(dbSecret.id, secretKeyId),
+  const writeKeyRecord = await db().query.writeKey.findFirst({
+    where: eq(dbWriteKey.secretId, secretKeyId),
     with: {
+      secret: true,
       workspace: true,
     },
   });
 
-  if (!writeKeySecret) {
+  if (!writeKeyRecord?.secret?.value) {
     return err("InvalidWriteKey");
   }
-  if (!canWorkspaceReceiveEvents({ workspace: writeKeySecret.workspace })) {
+  if (!canWorkspaceReceiveEvents({ workspace: writeKeyRecord.workspace })) {
     return err("WorkspaceIneligible");
   }
 
-  // Compare the secretKeyValue with the value from the database
-  return writeKeySecret.value === secretKeyValue
-    ? ok(writeKeySecret.workspaceId)
+  // Constant-time compare the secretKeyValue with the value from the database
+  return constantTimeEqual(writeKeyRecord.secret.value, secretKeyValue)
+    ? ok(writeKeyRecord.workspaceId)
     : err("InvalidWriteKey");
 }
 
@@ -122,12 +158,11 @@ export async function getOrCreateWriteKey({
   workspaceId: string;
   writeKeyName: string;
 }): Promise<WriteKeyResource> {
-  const writeKeyValue = generateSecureKey(8);
+  const writeKeyValue = generateSecureKey(32);
   logger().debug(
     {
       writeKeyName,
       workspaceId,
-      writeKeyValue,
     },
     "creating write key",
   );

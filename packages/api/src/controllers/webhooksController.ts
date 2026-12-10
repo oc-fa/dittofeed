@@ -4,7 +4,7 @@ import { SpanStatusCode } from "@opentelemetry/api";
 import { Type } from "@sinclair/typebox";
 import { canWorkspaceReceiveEvents } from "backend-lib/src/auth";
 import backendConfig from "backend-lib/src/config";
-import { generateDigest } from "backend-lib/src/crypto";
+import { constantTimeEqual, generateDigest } from "backend-lib/src/crypto";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
 import {
@@ -250,7 +250,12 @@ export default async function webhookController(fastify: FastifyInstance) {
       }
 
       const wh = new Webhook(webhookKey);
-      const verified = wh.verify(request.rawBody, request.headers);
+      let verified = false;
+      try {
+        verified = Boolean(wh.verify(request.rawBody, request.headers));
+      } catch {
+        verified = false;
+      }
 
       if (!verified) {
         logger().error(
@@ -335,7 +340,7 @@ export default async function webhookController(fastify: FastifyInstance) {
         });
       }
 
-      if (webhookKey !== secretHeader) {
+      if (!constantTimeEqual(webhookKey, secretHeader)) {
         logger().error("Invalid signature for PostMark webhook.");
         return reply.status(401).send({
           message: "Invalid signature.",
@@ -494,15 +499,11 @@ export default async function webhookController(fastify: FastifyInstance) {
         .update(signedData)
         .digest("base64");
 
-      if (signature !== expectedSignature) {
+      if (!constantTimeEqual(signature, expectedSignature)) {
         logger().info(
           {
             workspaceId,
-            signature,
-            expectedSignature,
             url,
-            signedData,
-            rawBody: request.rawBody,
           },
           "Invalid signature for Mailchimp webhook.",
         );
@@ -522,6 +523,7 @@ export default async function webhookController(fastify: FastifyInstance) {
 
       await submitMailChimpEvents({
         events: parsedEvents,
+        verifiedWorkspaceId: workspaceId,
       });
 
       return reply.status(200).send();
@@ -669,7 +671,7 @@ export default async function webhookController(fastify: FastifyInstance) {
         sharedSecret,
       });
 
-      if (signature !== digest) {
+      if (!constantTimeEqual(signature, digest)) {
         return reply.status(401).send();
       }
 

@@ -150,7 +150,11 @@ export async function getSubscriptionGroupsWithAssignments({
   });
 
   return subscriptionGroups.flatMap((sg) => {
-    const segmentId = sg.segments[0]?.id;
+    const subscribedSegmentName = getSubscriptionGroupSegmentName(sg.id);
+    const segmentId = (
+      sg.segments.find((s) => s.name === subscribedSegmentName) ??
+      sg.segments[0]
+    )?.id;
     if (!segmentId) {
       logger().error(
         {
@@ -924,9 +928,10 @@ export async function processSubscriptionGroupCsv({
 
   for (const row of rows.value) {
     const userIds = missingUserIdsByEmail[row.email];
-    const userId =
+    const rawId =
       // eslint-disable-next-line @typescript-eslint/consistent-type-assertions
-      (row.id as string | undefined) ?? (userIds?.length ? userIds[0] : uuid());
+      (row.id as string | undefined)?.trim();
+    const userId = rawId || (userIds?.length ? userIds[0] : uuid());
 
     if (!userId) {
       continue;

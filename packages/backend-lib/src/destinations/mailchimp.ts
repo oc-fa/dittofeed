@@ -128,8 +128,10 @@ export async function sendMail({
 
 export async function submitMailChimpEvents({
   events,
+  verifiedWorkspaceId,
 }: {
   events: MailChimpEvent[];
+  verifiedWorkspaceId?: string;
 }): Promise<void> {
   const items: { workspaceId: string; item: KnownBatchTrackData }[] =
     events.flatMap((e) => {
@@ -140,6 +142,16 @@ export async function submitMailChimpEvents({
             event: e,
           },
           "Missing workspaceId in mailchimp event",
+        );
+        return [];
+      }
+      if (verifiedWorkspaceId && workspaceId !== verifiedWorkspaceId) {
+        logger().warn(
+          {
+            verifiedWorkspaceId,
+            eventWorkspaceId: workspaceId,
+          },
+          "Dropping mailchimp event with mismatched workspaceId",
         );
         return [];
       }

@@ -25,7 +25,14 @@ export const useLinkEditorState = ({
     setUrl(event.target.value);
   }, []);
 
-  const isValidUrl = useMemo(() => /^(\S+):(\/\/)?\S+$/.test(url), [url]);
+  const isValidUrl = useMemo(() => {
+    const trimmed = url.trim();
+    return (
+      /^(https?:\/\/|mailto:|tel:)\S+$/i.test(trimmed) ||
+      /^\{\{[^}]+\}\}$/.test(trimmed) ||
+      /^\{%[^%]+%\}$/.test(trimmed)
+    );
+  }, [url]);
 
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {

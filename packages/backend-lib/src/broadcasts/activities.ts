@@ -2,6 +2,7 @@ import { zonedTimeToUtc } from "date-fns-tz";
 import { and, eq } from "drizzle-orm";
 import { unwrap } from "isomorphic-lib/src/resultHandling/resultUtils";
 import { schemaValidateWithErr } from "isomorphic-lib/src/resultHandling/schemaValidation";
+import pLimit from "p-limit";
 import { omit } from "remeda";
 import { v5 as uuidV5 } from "uuid";
 
@@ -14,6 +15,7 @@ import { searchDeliveries } from "../deliveries";
 import logger from "../logger";
 import {
   isNonRetryableError,
+  preloadEmailSendContext,
   Sender,
   sendMessage,
   SendMessageParameters,
@@ -171,20 +173,15 @@ async function getUnmessagedUsers(
   const { users, nextCursor } = await getUsers(rest, {
     allowInternalSegment: true,
   }).then(unwrap);
-  const nowDate = new Date(params.now);
-
   const alreadySent = await searchDeliveries({
     workspaceId: params.workspaceId,
     broadcastId,
     userId: users.map((user) => user.id),
-    limit: params.limit,
-    endDate: nowDate.toISOString(),
-    startDate: new Date(params.now - 1000 * 60 * 60 * 24).toISOString(),
+    limit: Math.max(users.length, params.limit ?? 100),
   });
+  const sentUserIds = new Set(alreadySent.items.map((item) => item.userId));
   return {
-    users: users.filter(
-      (user) => !alreadySent.items.some((item) => item.userId === user.id),
-    ),
+    users: users.filter((user) => !sentUserIds.has(user.id)),
     nextCursor,
   };
 }
@@ -271,12 +268,27 @@ export function sendMessagesFactory(sender: Sender) {
         new Map<string, SubscriptionGroupDetailsWithName>(),
       );
 
+      const preloadedEmail =
+        config.message.type === ChannelType.Email && users.length > 0
+          ? await preloadEmailSendContext({
+              workspaceId: params.workspaceId,
+              templateId: messageTemplateId,
+              useDraft: false,
+              providerOverride: config.message.providerOverride,
+              workspaceOccupantId: params.workspaceOccupantId,
+              workspaceOccupantType: params.workspaceOccupantType,
+            })
+          : undefined;
+
+      const sendLimit = pLimit(10);
+
       const promises: Promise<{
         userId: string;
         result: BackendMessageSendResult;
         isAnonymous: boolean;
       }>[] = users.flatMap((user) => {
-        return withSpan({ name: "send-messages-user" }, async (usersSpan) => {
+        return sendLimit(() =>
+          withSpan({ name: "send-messages-user" }, async (usersSpan) => {
           const isAnonymous = Object.values(user.properties).some(
             (property) => property.name === "anonymousId",
           );
@@ -339,6 +351,7 @@ export function sendMessagesFactory(sender: Sender) {
                 ...baseParams,
                 ...config.message,
                 channel: ChannelType.Email,
+                preloaded: preloadedEmail,
               };
               break;
             case ChannelType.Sms:
@@ -363,9 +376,24 @@ export function sendMessagesFactory(sender: Sender) {
             isAnonymous,
             result,
           };
-        });
+          }),
+        );
       });
-      const results = await Promise.all(promises);
+      const settled = await Promise.allSettled(promises);
+      const results: {
+        userId: string;
+        result: BackendMessageSendResult;
+        isAnonymous: boolean;
+      }[] = [];
+      let firstRejection: unknown = null;
+      for (const outcome of settled) {
+        if (outcome.status === "fulfilled") {
+          results.push(outcome.value);
+        } else if (firstRejection === null) {
+          firstRejection = outcome.reason;
+        }
+      }
+
       const baseProperties: TrackData["properties"] = {
         broadcastId: params.broadcastId,
         templateId: broadcast.messageTemplateId,
@@ -409,13 +437,23 @@ export function sendMessagesFactory(sender: Sender) {
           };
         },
       );
-      logger().debug({ events }, "Broadcast events");
-      await submitBatch({
-        workspaceId: params.workspaceId,
-        data: {
-          batch: events,
-        },
-      });
+      if (events.length > 0) {
+        logger().debug({ events }, "Broadcast events");
+        await submitBatch(
+          {
+            workspaceId: params.workspaceId,
+            data: {
+              batch: events,
+            },
+          },
+          {
+            writeModeOverride: "ch-sync",
+          },
+        );
+      }
+      if (firstRejection !== null) {
+        throw firstRejection;
+      }
       const includesNonRetryableError =
         config.errorHandling === "PauseOnError" &&
         results.some(

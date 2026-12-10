@@ -2039,6 +2039,7 @@ export const PersistedEmailProvider = Type.Object({
   id: Type.String(),
   workspaceId: Type.String(),
   type: WorkspaceWideEmailProviders,
+  name: Type.Optional(Type.String()),
 });
 
 export type PersistedEmailProvider = Static<typeof PersistedEmailProvider>;

@@ -1,4 +1,4 @@
-import { Box, Stack } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { toBroadcastResource } from "backend-lib/src/broadcasts";
 import { db } from "backend-lib/src/db";
 import * as schema from "backend-lib/src/db/schema";
@@ -11,6 +11,7 @@ import React from "react";
 
 import DashboardContent from "../components/dashboardContent";
 import { UserEventsTable } from "../components/userEventsTable";
+import UserGuideLink from "../components/userGuide/userGuideLink";
 import { addInitialStateToProps } from "../lib/addInitialStateToProps";
 import { requestContext } from "../lib/requestContext";
 import { PreloadedState, PropsWithInitialState } from "../lib/types";
@@ -53,13 +54,17 @@ export default function Events() {
     <DashboardContent>
       <Stack
         direction="column"
-        alignItems="center"
-        justifyContent="center"
-        paddingBottom={2}
-        paddingTop={2}
-        sx={{ width: "100%", height: "100%", padding: 2 }}
+        spacing={1.5}
+        sx={{ width: "100%", height: "100%", padding: 3 }}
       >
-        <Box sx={{ width: "100%", height: "100%" }}>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Typography variant="h4">Events</Typography>
+          <UserGuideLink
+            slug="user-property-types/performed"
+            label="Events Guide"
+          />
+        </Stack>
+        <Box sx={{ width: "100%", flex: 1, minHeight: 0 }}>
           <UserEventsTable />
         </Box>
       </Stack>

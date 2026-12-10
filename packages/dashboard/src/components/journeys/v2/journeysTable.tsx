@@ -1,3 +1,4 @@
+import UserGuideLink from "../../userGuide/userGuideLink";
 import {
   Add as AddIcon,
   ArrowDownward,
@@ -450,7 +451,10 @@ export default function JourneysTable() {
           justifyContent="space-between"
           alignItems="center"
         >
-          <Typography variant="h4">Journeys</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Typography variant="h4">Journeys</Typography>
+            <UserGuideLink slug="journeys" label="Journeys Guide" />
+          </Stack>
           <Button
             variant="contained"
             sx={greyButtonStyle}

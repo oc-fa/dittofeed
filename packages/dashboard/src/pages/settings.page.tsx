@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-unsafe-enum-comparison */
 import { html } from "@codemirror/lang-html";
+import UserGuideLink from "../components/userGuide/userGuideLink";
 import { EditorView } from "@codemirror/view";
 import {
   Create,
@@ -70,6 +71,7 @@ import {
   InferGetServerSidePropsType,
   NextPage,
 } from "next";
+import Link from "next/link";
 import { enqueueSnackbar } from "notistack";
 import { useEffect, useMemo, useState } from "react";
 import { pick } from "remeda";
@@ -1177,7 +1179,9 @@ function DefaultEmailConfig() {
     const { type } = ep;
     return {
       value: ep.id,
-      label: emailProviderLabel(type),
+      label: ep.name
+        ? `${ep.name} (${emailProviderLabel(type)})`
+        : emailProviderLabel(type),
     };
   });
 
@@ -1251,6 +1255,40 @@ function EmailChannelConfig() {
   return (
     <>
       <SectionSubHeader id={settingsSectionIds.emailChannel} title="Email" />
+      <Paper
+        variant="outlined"
+        sx={{
+          p: 2,
+          mb: 2,
+          bgcolor: "#f5f7ff",
+          borderColor: "#c7d2fe",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 2,
+          flexWrap: "wrap",
+        }}
+      >
+        <Box>
+          <Typography variant="subtitle1" fontWeight={700}>
+            Multi-Account Email Channels &amp; Day 1–30 IP Warming
+          </Typography>
+          <Typography variant="body2" color="text.secondary">
+            Need multiple SendGrid, Postmark, SES, Resend, Mailchimp, or SMTP
+            accounts in this workspace—or per-domain IP warming schedules &amp;
+            live UTC counters? Manage them in Email Channels.
+          </Typography>
+        </Box>
+        <Button
+          component={Link}
+          href="/email-channels"
+          variant="contained"
+          size="small"
+          sx={{ whiteSpace: "nowrap" }}
+        >
+          Open Email Channels &amp; IP Warming
+        </Button>
+      </Paper>
       <DefaultEmailConfig />
       <SendGridConfig />
       <AmazonSesConfig />
@@ -2368,6 +2406,10 @@ const Settings: NextPage<
           width: "100%",
         }}
       >
+        <Stack direction="row" justifyContent="space-between" alignItems="center">
+          <Typography variant="h4">Workspace Settings</Typography>
+          <UserGuideLink slug="workspaces" label="Workspaces Guide" />
+        </Stack>
         <SettingsContents />
       </Stack>
     </SettingsLayout>

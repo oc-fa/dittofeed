@@ -1,7 +1,8 @@
-import { Box } from "@mui/material";
+import { Box, Stack, Typography } from "@mui/material";
 import { GetServerSideProps } from "next";
 
 import DashboardContent from "../components/dashboardContent";
+import UserGuideLink from "../components/userGuide/userGuideLink";
 import {
   DEFAULT_DELIVERIES_TABLE_V2_PROPS,
   DeliveriesTableV2,
@@ -23,9 +24,18 @@ export const getServerSideProps: GetServerSideProps<PropsWithInitialState> =
 export default function DeliveriesPage() {
   return (
     <DashboardContent>
-      <Box sx={{ width: "100%", pr: 2, pl: 2, pt: 1, height: "100%" }}>
-        <DeliveriesTableV2 {...DEFAULT_DELIVERIES_TABLE_V2_PROPS} />
-      </Box>
+      <Stack
+        spacing={1}
+        sx={{ width: "100%", pr: 2, pl: 2, pt: 1.5, height: "100%" }}
+      >
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Typography variant="h4">Deliveries</Typography>
+          <UserGuideLink slug="templates" label="Messaging Guide" />
+        </Stack>
+        <Box sx={{ width: "100%", flex: 1, minHeight: 0 }}>
+          <DeliveriesTableV2 {...DEFAULT_DELIVERIES_TABLE_V2_PROPS} />
+        </Box>
+      </Stack>
     </DashboardContent>
   );
 }

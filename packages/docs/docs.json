@@ -166,6 +166,7 @@
                 ]
               },
               "resources/workspaces",
+              "resources/email-channels",
               "resources/subscription-groups",
               "resources/user-properties",
               {

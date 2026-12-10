@@ -650,6 +650,8 @@ export async function getJourneyEditorStats({
   const qb = new ClickHouseQueryBuilder();
   const workspaceIdParam = qb.addQueryValue(workspaceId, "String");
   const journeyIdParam = qb.addQueryValue(journeyId, "String");
+  const startDateParam = qb.addQueryValue(startDate, "String");
+  const endDateParam = qb.addQueryValue(endDate, "String");
 
   const query = `
     WITH message_events AS (
@@ -660,8 +662,8 @@ export async function getJourneyEditorStats({
       FROM internal_events
       WHERE
         workspace_id = ${workspaceIdParam}
-        AND processing_time >= parseDateTimeBestEffort(${qb.addQueryValue(startDate, "String")}, 'UTC')
-        AND processing_time <= parseDateTimeBestEffort(${qb.addQueryValue(endDate, "String")}, 'UTC')
+        AND processing_time >= parseDateTimeBestEffort(${startDateParam}, 'UTC')
+        AND processing_time <= parseDateTimeBestEffort(${endDateParam}, 'UTC')
         AND journey_id = ${journeyIdParam}
         AND event IN (
           '${InternalEventType.MessageSent}',
@@ -736,6 +738,23 @@ export async function getJourneyEditorStats({
       FROM message_states_per_node
       WHERE has_bounced = 1
       GROUP BY node_id
+
+      UNION ALL
+
+      SELECT
+        JSON_VALUE(properties, '$.nodeId') as node_id,
+        'processed' as state,
+        toUInt64(uniq(message_id)) as count
+      FROM internal_events
+      WHERE
+        workspace_id = ${workspaceIdParam}
+        AND processing_time >= parseDateTimeBestEffort(${startDateParam}, 'UTC')
+        AND processing_time <= parseDateTimeBestEffort(${endDateParam}, 'UTC')
+        AND journey_id = ${journeyIdParam}
+        AND event = '${InternalEventType.JourneyNodeProcessed}'
+        AND JSON_VALUE(properties, '$.nodeId') != ''
+        AND hidden = false
+      GROUP BY node_id
     )
     SELECT
       node_id,
@@ -789,6 +808,7 @@ export async function getJourneyEditorStats({
       opened: 0,
       clicked: 0,
       bounced: 0,
+      processed: 0,
     };
   }
 
