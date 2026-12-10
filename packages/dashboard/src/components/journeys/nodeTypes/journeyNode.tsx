@@ -25,12 +25,14 @@ import { isStringPresent } from "isomorphic-lib/src/strings";
 import { assertUnreachable } from "isomorphic-lib/src/typeAssertions";
 import {
   DelayVariantType,
+  JourneyDefinition,
+  JourneyNode as JourneyDefinitionNode,
   JourneyNodeType,
   MessageTemplateResource,
   SavedSegmentResource,
 } from "isomorphic-lib/src/types";
 import { useRouter } from "next/router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useAppStorePick } from "../../../lib/appStore";
 import { JOURNEY_EDITOR_CLICKAWAY_EXEMPT_CLASS } from "../../../lib/constants";
@@ -324,11 +326,30 @@ function journNodeTypeToConfig(
 
 const borderRadius = 2;
 
+interface MetricCardData {
+  title: string;
+  value: number | null;
+  isPercentage: boolean;
+}
+
 interface SmallMetricCardProps {
   title: string;
-  value: number;
+  value: number | null;
   isLoading?: boolean;
   isPercentage?: boolean;
+}
+
+function formatMetricValue(
+  value: number | null,
+  isPercentage: boolean,
+): string {
+  if (value === null) {
+    return "—";
+  }
+  if (isPercentage) {
+    return `${value.toFixed(1)}%`;
+  }
+  return value.toLocaleString();
 }
 
 function SmallMetricCard({
@@ -343,7 +364,14 @@ function SmallMetricCard({
         <Typography
           variant="caption"
           color="text.secondary"
-          sx={{ fontSize: "0.6rem" }}
+          title={title}
+          sx={{
+            fontSize: "0.6rem",
+            display: "block",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
         >
           {title}
         </Typography>
@@ -355,12 +383,265 @@ function SmallMetricCard({
             component="div"
             sx={{ fontWeight: "bold", fontSize: "0.7rem" }}
           >
-            {isPercentage ? `${value.toFixed(1)}%` : value.toLocaleString()}
+            {formatMetricValue(value, isPercentage)}
           </Typography>
         )}
       </CardContent>
     </Card>
   );
+}
+
+function toPercentage(part: number, total: number): number {
+  return total > 0 ? (part / total) * 100 : 0;
+}
+
+function buildIncomingEdgeCounts(
+  definition: JourneyDefinition,
+): Map<string, number> {
+  const counts = new Map<string, number>();
+  const inc = (targetId: string) => {
+    counts.set(targetId, (counts.get(targetId) ?? 0) + 1);
+  };
+  inc(definition.entryNode.child);
+  for (const bodyNode of definition.nodes) {
+    switch (bodyNode.type) {
+      case JourneyNodeType.DelayNode:
+      case JourneyNodeType.MessageNode:
+        inc(bodyNode.child);
+        break;
+      case JourneyNodeType.SegmentSplitNode:
+        inc(bodyNode.variant.trueChild);
+        inc(bodyNode.variant.falseChild);
+        break;
+      case JourneyNodeType.WaitForNode:
+        inc(bodyNode.timeoutChild);
+        for (const segmentChild of bodyNode.segmentChildren) {
+          inc(segmentChild.id);
+        }
+        break;
+      case JourneyNodeType.RandomCohortNode:
+        for (const cohortChild of bodyNode.children) {
+          inc(cohortChild.id);
+        }
+        break;
+      case JourneyNodeType.RateLimitNode:
+        break;
+      default:
+        assertUnreachable(bodyNode);
+    }
+  }
+  return counts;
+}
+
+function resolveBranchCounts(
+  parentProcessed: number,
+  childIds: string[],
+  incomingCounts: Map<string, number>,
+  getProcessed: (nodeId: string) => number,
+): (number | null)[] {
+  const counts: (number | null)[] = childIds.map((childId) =>
+    (incomingCounts.get(childId) ?? 0) === 1 ? getProcessed(childId) : null,
+  );
+  const unknownIndices: number[] = [];
+  let knownSum = 0;
+  counts.forEach((count, idx) => {
+    if (count === null) {
+      unknownIndices.push(idx);
+    } else {
+      knownSum += count;
+    }
+  });
+  if (unknownIndices.length === 1) {
+    const onlyUnknown = unknownIndices[0];
+    if (onlyUnknown !== undefined) {
+      counts[onlyUnknown] = Math.max(0, parentProcessed - knownSum);
+    }
+  }
+  return counts;
+}
+
+function formatBranchValue(
+  count: number | null,
+  total: number,
+  showPercentage: boolean,
+): number | null {
+  if (count === null) {
+    return null;
+  }
+  return showPercentage ? toPercentage(count, total) : count;
+}
+
+function buildMetricCards({
+  definition,
+  definitionNode,
+  allNodeStats,
+  showPercentage,
+}: {
+  definition: JourneyDefinition;
+  definitionNode: JourneyDefinitionNode;
+  allNodeStats: Record<string, Record<string, number>>;
+  showPercentage: boolean;
+}): MetricCardData[] {
+  const getProcessed = (nodeId: string): number =>
+    allNodeStats[nodeId]?.processed ?? 0;
+
+  switch (definitionNode.type) {
+    case JourneyNodeType.MessageNode: {
+      const rawStats = allNodeStats[definitionNode.id];
+      const sent = rawStats?.sent ?? 0;
+      const delivered = rawStats?.delivered ?? 0;
+      const opened = rawStats?.opened ?? 0;
+      const clicked = rawStats?.clicked ?? 0;
+      return [
+        { title: "SENT", value: sent, isPercentage: false },
+        {
+          title: "DELIVERED",
+          value: showPercentage ? toPercentage(delivered, sent) : delivered,
+          isPercentage: showPercentage,
+        },
+        {
+          title: "OPENED",
+          value: showPercentage ? toPercentage(opened, sent) : opened,
+          isPercentage: showPercentage,
+        },
+        {
+          title: "CLICKED",
+          value: showPercentage ? toPercentage(clicked, sent) : clicked,
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.SegmentEntryNode:
+    case JourneyNodeType.EventEntryNode: {
+      const entered = getProcessed(definitionNode.type);
+      const completed = getProcessed(JourneyNodeType.ExitNode);
+      return [
+        { title: "ENTERED", value: entered, isPercentage: false },
+        {
+          title: "COMPLETED",
+          value: showPercentage ? toPercentage(completed, entered) : completed,
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.ExitNode: {
+      const entered = getProcessed(definition.entryNode.type);
+      const exited = getProcessed(JourneyNodeType.ExitNode);
+      return [
+        { title: "ENTERED", value: entered, isPercentage: false },
+        {
+          title: "EXITED",
+          value: showPercentage ? toPercentage(exited, entered) : exited,
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.DelayNode: {
+      const processed = getProcessed(definitionNode.id);
+      const incomingCounts = buildIncomingEdgeCounts(definition);
+      const continued =
+        (incomingCounts.get(definitionNode.child) ?? 0) === 1
+          ? getProcessed(definitionNode.child)
+          : processed;
+      return [
+        { title: "PROCESSED", value: processed, isPercentage: false },
+        {
+          title: "CONTINUED",
+          value: showPercentage
+            ? toPercentage(continued, processed)
+            : continued,
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.SegmentSplitNode: {
+      const processed = getProcessed(definitionNode.id);
+      const incomingCounts = buildIncomingEdgeCounts(definition);
+      const [trueCount = null, falseCount = null] = resolveBranchCounts(
+        processed,
+        [definitionNode.variant.trueChild, definitionNode.variant.falseChild],
+        incomingCounts,
+        getProcessed,
+      );
+      return [
+        { title: "PROCESSED", value: processed, isPercentage: false },
+        {
+          title: "TRUE",
+          value: formatBranchValue(trueCount, processed, showPercentage),
+          isPercentage: showPercentage,
+        },
+        {
+          title: "FALSE",
+          value: formatBranchValue(falseCount, processed, showPercentage),
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.WaitForNode: {
+      const processed = getProcessed(definitionNode.id);
+      const incomingCounts = buildIncomingEdgeCounts(definition);
+      const branchChildIds = [
+        ...definitionNode.segmentChildren.map((c) => c.id),
+        definitionNode.timeoutChild,
+      ];
+      const branchCounts = resolveBranchCounts(
+        processed,
+        branchChildIds,
+        incomingCounts,
+        getProcessed,
+      );
+      const matchedBranchCounts = branchCounts.slice(
+        0,
+        definitionNode.segmentChildren.length,
+      );
+      const matchedCount = matchedBranchCounts.some((c) => c === null)
+        ? null
+        : matchedBranchCounts.reduce<number>((sum, c) => sum + (c ?? 0), 0);
+      const timedOutCount =
+        branchCounts[definitionNode.segmentChildren.length] ?? null;
+      return [
+        { title: "PROCESSED", value: processed, isPercentage: false },
+        {
+          title: "MATCHED",
+          value: formatBranchValue(matchedCount, processed, showPercentage),
+          isPercentage: showPercentage,
+        },
+        {
+          title: "TIMED OUT",
+          value: formatBranchValue(timedOutCount, processed, showPercentage),
+          isPercentage: showPercentage,
+        },
+      ];
+    }
+    case JourneyNodeType.RandomCohortNode: {
+      const processed = getProcessed(definitionNode.id);
+      const incomingCounts = buildIncomingEdgeCounts(definition);
+      const branchCounts = resolveBranchCounts(
+        processed,
+        definitionNode.children.map((c) => c.id),
+        incomingCounts,
+        getProcessed,
+      );
+      return [
+        { title: "PROCESSED", value: processed, isPercentage: false },
+        ...definitionNode.children.map((child, idx) => {
+          const branchCount = branchCounts[idx] ?? null;
+          const label = (child.name.trim() || `Cohort ${idx + 1}`).toUpperCase();
+          return {
+            title: label,
+            value: formatBranchValue(branchCount, processed, showPercentage),
+            isPercentage: showPercentage,
+          };
+        }),
+      ];
+    }
+    case JourneyNodeType.RateLimitNode: {
+      const processed = getProcessed(definitionNode.id);
+      return [{ title: "PROCESSED", value: processed, isPercentage: false }];
+    }
+    default:
+      assertUnreachable(definitionNode);
+  }
 }
 
 export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
@@ -388,6 +669,41 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
   const [displayMode, setDisplayMode] = useState<"absolute" | "percentage">(
     "absolute",
   );
+  const [isHovered, setIsHovered] = useState(false);
+  const hoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimeoutRef.current) {
+        clearTimeout(hoverTimeoutRef.current);
+      }
+    };
+  }, []);
+
+  const handleMouseEnter = useCallback(() => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+      hoverTimeoutRef.current = null;
+    }
+    setIsHovered(true);
+  }, []);
+
+  const handleMouseLeave = useCallback(() => {
+    if (hoverTimeoutRef.current) {
+      clearTimeout(hoverTimeoutRef.current);
+    }
+    hoverTimeoutRef.current = setTimeout(() => {
+      // Keep stats open while a DateRangeSelector popover/menu is open
+      const hasOpenDateMenu = Boolean(
+        document.querySelector(
+          `.${JOURNEY_EDITOR_CLICKAWAY_EXEMPT_CLASS}.MuiPopover-root, .${JOURNEY_EDITOR_CLICKAWAY_EXEMPT_CLASS} .MuiMenu-paper`,
+        ),
+      );
+      if (!hasOpenDateMenu) {
+        setIsHovered(false);
+      }
+    }, 250);
+  }, []);
 
   const journeyId =
     typeof path.query.id === "string" ? path.query.id : undefined;
@@ -400,16 +716,23 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
   }, [id, setSelectedNodeId]);
 
   const { data: journeyData } = useJourneyQuery(journeyId);
-  const node = useMemo(() => {
-    if (!journeyData) {
+  const definitionNode = useMemo<JourneyDefinitionNode | null>(() => {
+    const definition = journeyData?.definition;
+    if (!definition) {
       return null;
     }
-    return journeyData.definition?.nodes.find((n) => n.id === id);
+    if (id === AdditionalJourneyNodeType.EntryUiNode) {
+      return definition.entryNode;
+    }
+    if (id === JourneyNodeType.ExitNode) {
+      return definition.exitNode;
+    }
+    return definition.nodes.find((n) => n.id === id) ?? null;
   }, [journeyData, id]);
 
   const isSelected = selectedNodeId === id;
-  const areStatsEnabled =
-    isSelected && node?.type === JourneyNodeType.MessageNode;
+  const hasPublishedStats = definitionNode !== null;
+  const areStatsEnabled = (isSelected || isHovered) && hasPublishedStats;
 
   // New journey stats query
   const { data: journeyStatsData, isLoading: isStatsLoading } =
@@ -464,41 +787,31 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
     [data.nodeTypeProps, messagesResult, segmentsResult],
   );
 
-  // Process the new journey stats data
-  const nodeStats = useMemo(() => {
-    if (!areStatsEnabled) {
+  // Process the journey stats data for any published node type
+  const metricCards = useMemo<MetricCardData[] | null>(() => {
+    const definition = journeyData?.definition;
+    if (!areStatsEnabled || !definition || !definitionNode) {
       return null;
     }
 
-    const rawStats = journeyStatsData?.nodeStats[id];
-    const sent = rawStats?.sent || 0;
-    const delivered = rawStats?.delivered || 0;
-    const opened = rawStats?.opened || 0;
-    const clicked = rawStats?.clicked || 0;
-    const bounced = rawStats?.bounced || 0;
+    return buildMetricCards({
+      definition,
+      definitionNode,
+      allNodeStats: journeyStatsData?.nodeStats ?? {},
+      showPercentage: displayMode === "percentage",
+    });
+  }, [
+    areStatsEnabled,
+    journeyData,
+    definitionNode,
+    journeyStatsData,
+    displayMode,
+  ]);
 
-    if (displayMode === "percentage" && sent > 0) {
-      return {
-        sent,
-        delivered: (delivered / sent) * 100,
-        opened: (opened / sent) * 100,
-        clicked: (clicked / sent) * 100,
-        bounced: (bounced / sent) * 100,
-      };
-    }
-
-    return {
-      sent,
-      delivered,
-      opened,
-      clicked,
-      bounced,
-    };
-  }, [id, isSelected, journeyStatsData, displayMode]);
-
-  const borderColor: string = isSelected
-    ? theme.palette.blue[200]
-    : theme.palette.grey[200];
+  const borderColor: string =
+    isSelected || (isHovered && hasPublishedStats)
+      ? theme.palette.blue[200]
+      : theme.palette.grey[200];
 
   const body = !isComplete ? (
     <Stack direction="row">
@@ -519,6 +832,8 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
     config.body
   );
 
+  const isStatsOpen = metricCards !== null;
+
   const mainContent = (
     <Box
       onClick={clickInsideHandler}
@@ -531,6 +846,8 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
         cursor: "pointer",
         borderStyle: "solid",
         borderRadius,
+        borderBottomLeftRadius: isStatsOpen ? 0 : borderRadius,
+        borderBottomRightRadius: isStatsOpen ? 0 : borderRadius,
         borderColor,
         borderWidth: 2,
       }}
@@ -540,7 +857,7 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
           backgroundColor: config.sidebarColor,
           width: 5,
           borderTopLeftRadius: borderRadius,
-          borderBottomLeftRadius: borderRadius,
+          borderBottomLeftRadius: isStatsOpen ? 0 : borderRadius,
           borderWidth: "1px 0 1px 1px",
           borderColor,
         }}
@@ -576,19 +893,27 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
   const contents = (
     <Stack
       id={`journey-node-${id}`}
+      data-stats-open={isStatsOpen ? "true" : "false"}
       direction="column"
       justifyContent="top"
       className="nodrag"
+      onMouseEnter={hasPublishedStats ? handleMouseEnter : undefined}
+      onMouseLeave={hasPublishedStats ? handleMouseLeave : undefined}
       sx={{
         position: "relative",
+        zIndex: isStatsOpen ? 20 : undefined,
       }}
     >
       {clickAwayMain}
       <Stack
         className={JOURNEY_EDITOR_CLICKAWAY_EXEMPT_CLASS}
         direction="column"
+        onClick={(e) => e.stopPropagation()}
         sx={{
-          padding: nodeStats ? 1 : 0,
+          position: "absolute",
+          top: "calc(100% - 2px)",
+          left: 0,
+          padding: isStatsOpen ? 1 : 0,
           backgroundColor: "white",
           borderStyle: "solid",
           width: JOURNEY_NODE_WIDTH,
@@ -596,42 +921,37 @@ export function JourneyNode({ id, data }: NodeProps<JourneyUiNodeDefinition>) {
           borderBottomRightRadius: 8,
           borderColor,
           borderWidth: "0 2px 2px 2px",
-          opacity: nodeStats ? 1 : 0,
-          visibility: nodeStats ? "visible" : "hidden",
-          transition:
-            "height .2s ease, padding-top .2s ease, padding-bottom .2s ease, opacity .2s ease",
-          height: nodeStats ? undefined : 0,
+          opacity: isStatsOpen ? 1 : 0,
+          visibility: isStatsOpen ? "visible" : "hidden",
+          pointerEvents: isStatsOpen ? "auto" : "none",
+          boxShadow: isStatsOpen
+            ? "0 8px 20px rgba(15, 23, 42, 0.14)"
+            : undefined,
+          transition: "opacity .15s ease",
         }}
       >
-        {nodeStats ? (
+        {metricCards ? (
           <>
             {/* Metric Cards Row */}
-            <Stack direction="row" spacing={0.5} sx={{ mb: 1 }}>
-              <SmallMetricCard
-                title="SENT"
-                value={nodeStats.sent}
-                isLoading={isStatsLoading}
-                isPercentage={false}
-              />
-              <SmallMetricCard
-                title="DELIVERED"
-                value={nodeStats.delivered}
-                isLoading={isStatsLoading}
-                isPercentage={displayMode === "percentage"}
-              />
-              <SmallMetricCard
-                title="OPENED"
-                value={nodeStats.opened}
-                isLoading={isStatsLoading}
-                isPercentage={displayMode === "percentage"}
-              />
-              <SmallMetricCard
-                title="CLICKED"
-                value={nodeStats.clicked}
-                isLoading={isStatsLoading}
-                isPercentage={displayMode === "percentage"}
-              />
-            </Stack>
+            <Box
+              sx={{
+                display: "flex",
+                flexDirection: "row",
+                flexWrap: "wrap",
+                gap: 0.5,
+                mb: 1,
+              }}
+            >
+              {metricCards.map((card, idx) => (
+                <SmallMetricCard
+                  key={`${card.title}-${idx}`}
+                  title={card.title}
+                  value={card.value}
+                  isLoading={isStatsLoading}
+                  isPercentage={card.isPercentage}
+                />
+              ))}
+            </Box>
 
             {/* Date Range Selector */}
             <DateRangeSelector

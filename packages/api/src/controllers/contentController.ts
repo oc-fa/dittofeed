@@ -285,7 +285,10 @@ export default async function contentController(fastify: FastifyInstance) {
         const { journeyId, nodeId } = journeyMetadata;
         await db().transaction(async (tx) => {
           const journey = await tx.query.journey.findFirst({
-            where: eq(schema.journey.id, journeyId),
+            where: and(
+              eq(schema.journey.id, journeyId),
+              eq(schema.journey.workspaceId, request.body.workspaceId),
+            ),
           });
           if (!journey) {
             return;
@@ -310,7 +313,12 @@ export default async function contentController(fastify: FastifyInstance) {
             .set({
               definition: journeyDefinition,
             })
-            .where(eq(schema.journey.id, journeyId));
+            .where(
+              and(
+                eq(schema.journey.id, journeyId),
+                eq(schema.journey.workspaceId, request.body.workspaceId),
+              ),
+            );
         });
       }
       return reply.status(200).send(resource);
@@ -360,13 +368,17 @@ export default async function contentController(fastify: FastifyInstance) {
             if (code) {
               suggestions.push(`Webhook responded with status: ${code}`);
             }
+            const serializedResponse = response
+              ? JSON.stringify(response, null, 2)
+              : undefined;
             return reply.status(200).send({
               type: JsonResultType.Err,
               err: {
                 suggestions,
-                responseData: response
-                  ? JSON.stringify(response, null, 2)
-                  : undefined,
+                responseData:
+                  serializedResponse && serializedResponse.length > 16384
+                    ? `${serializedResponse.slice(0, 16384)}... [truncated]`
+                    : serializedResponse,
               },
             });
           }

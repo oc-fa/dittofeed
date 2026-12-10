@@ -122,6 +122,7 @@ export async function registerApp(
           path: "/",
           maxAge: 14 * 24 * 60 * 60,
           httpOnly: true,
+          sameSite: "lax",
           secure: sessionCookieSecure,
         },
       }),

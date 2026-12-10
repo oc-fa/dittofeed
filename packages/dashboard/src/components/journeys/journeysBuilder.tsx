@@ -149,6 +149,12 @@ function JourneysBuilderInner({ journeyId }: { journeyId: string }) {
         margin: 0,
         padding: 0,
         display: "flex",
+        "& .react-flow__node:hover": {
+          zIndex: "1001 !important",
+        },
+        "& .react-flow__node:has([data-stats-open='true'])": {
+          zIndex: "1001 !important",
+        },
       }}
       onDragOver={handleDragOver}
     >

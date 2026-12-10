@@ -18,7 +18,7 @@ function Header({
   handleDrawerToggle: () => void;
 }) {
   const theme = useTheme();
-  const matchDownMD = useMediaQuery(theme.breakpoints.down("lg"));
+  const matchDownMD = useMediaQuery(theme.breakpoints.down("md"));
 
   const iconBackColor = "grey.100";
   const iconBackColorOpen = "grey.200";
@@ -35,7 +35,7 @@ function Header({
         sx={{
           color: "text.primary",
           bgcolor: open ? iconBackColorOpen : iconBackColor,
-          ml: { xs: 0, lg: -2 },
+          ml: { xs: 0, md: -2 },
         }}
       >
         {!open ? <MenuOutlined /> : <MenuOpenOutlined />}

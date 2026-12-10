@@ -71,7 +71,11 @@ export function postMarkEventToDF({
   } = postMarkEvent;
 
   const userId = unwrapTag("userId", Metadata);
-  const userEmail = unwrapTag("recipient", Metadata);
+  const userEmail =
+    unwrapTag("recipient", Metadata) ??
+    postMarkEvent.Recipient ??
+    postMarkEvent.Email ??
+    null;
 
   if (!userId) {
     return err(new Error("Missing userId"));

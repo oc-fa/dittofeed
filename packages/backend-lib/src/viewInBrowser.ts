@@ -2,6 +2,7 @@ import { err, ok, Result } from "neverthrow";
 
 import { getObject, putObject, storage } from "./blobStorage";
 import config from "./config";
+import { constantTimeEqual } from "./crypto";
 import { generateSecureHash } from "./crypto";
 
 export function generateViewInBrowserHash({
@@ -111,7 +112,7 @@ export async function getEmailForViewInBrowser({
     secret: secretKey,
   });
 
-  if (hash !== expectedHash) {
+  if (!constantTimeEqual(hash, expectedHash)) {
     return err("InvalidHash");
   }
 

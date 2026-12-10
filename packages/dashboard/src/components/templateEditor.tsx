@@ -787,16 +787,18 @@ export default function TemplateEditor({
     if (!missingUserProperty) {
       if (existingMsg) {
         closeSnackbar(errorHash(USER_PROPERTY_WARNING_KEY, existingMsg));
+        setState((draft) => {
+          draft.errors.delete(USER_PROPERTY_WARNING_KEY);
+        });
       }
-
-      setState((draft) => {
-        draft.errors.delete(USER_PROPERTY_WARNING_KEY);
-      });
       return;
     }
 
     const message = `User property named "${missingUserProperty}" is not configured.`;
-    if (existingMsg && existingMsg !== message) {
+    if (existingMsg === message) {
+      return;
+    }
+    if (existingMsg) {
       closeSnackbar(errorHash(USER_PROPERTY_WARNING_KEY, existingMsg));
     }
     enqueueSnackbar(message, {
@@ -808,7 +810,8 @@ export default function TemplateEditor({
     setState((draft) => {
       draft.errors.set(USER_PROPERTY_WARNING_KEY, message);
     });
-  }, [errors, setState, debouncedUserProperties, userPropertiesResult]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedUserProperties, userPropertiesResult, setState]);
 
   const renderEditorParams: RenderEditorParams | null = useMemo(() => {
     if (!template?.definition) {

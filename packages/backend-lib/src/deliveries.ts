@@ -211,11 +211,11 @@ export function buildDeliverySearchQueryBody({
           FROM group_user_assignments
           WHERE
             workspace_id = ${workspaceIdParam}
+            AND group_id IN ${groupIdParams}
           GROUP BY
             workspace_id,
             group_id,
             user_id
-          HAVING group_id IN ${groupIdParams}
         )
         WHERE is_assigned = true
       )`);
@@ -506,10 +506,16 @@ export function buildDeliverySearchQuery({
     qb,
   });
 
-  const innerLimit = !queryBody.hasContextOrTriggeringFilters
+  const mustApplyOuterLimit =
+    queryBody.hasContextOrTriggeringFilters ||
+    Boolean(params.statuses?.length) ||
+    sortBy !== SearchDeliveriesRequestSortByEnum.sentAt ||
+    sortDirection !== SortDirectionEnum.Desc;
+
+  const innerLimit = !mustApplyOuterLimit
     ? `LIMIT ${qb.addQueryValue(limit, "UInt64")} OFFSET ${qb.addQueryValue(offset, "UInt64")}`
     : "";
-  const outerLimit = queryBody.hasContextOrTriggeringFilters
+  const outerLimit = mustApplyOuterLimit
     ? `LIMIT ${qb.addQueryValue(limit, "UInt64")} OFFSET ${qb.addQueryValue(offset, "UInt64")}`
     : "";
 

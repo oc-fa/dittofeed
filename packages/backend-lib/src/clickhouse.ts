@@ -222,24 +222,10 @@ export async function streamClickhouseQuery(
   cb: (rows: unknown[]) => Promise<void> | void,
 ): Promise<void> {
   const stream = q.stream();
-  const rowPromises: Promise<unknown>[] = [];
-
-  stream.on("data", (rows: Row[]) => {
-    const promise = (async () => {
-      const json = await Promise.all(rows.map((row) => row.json()));
-      await cb(json);
-    })();
-    rowPromises.push(promise);
-  });
-
-  await Promise.all([
-    new Promise((resolve) => {
-      stream.on("end", () => {
-        resolve(0);
-      });
-    }),
-    ...rowPromises,
-  ]);
+  for await (const rows of stream as AsyncIterable<Row[]>) {
+    const json = await Promise.all(rows.map((row) => row.json()));
+    await cb(json);
+  }
 }
 
 export function clickhouseDateToIso(dateString: string): string {

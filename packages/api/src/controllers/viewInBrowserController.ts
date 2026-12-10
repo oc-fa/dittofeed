@@ -54,7 +54,14 @@ export default async function viewInBrowserController(
         }
       }
 
-      return reply.type("text/html").send(result.value);
+      return reply
+        .header(
+          "Content-Security-Policy",
+          "sandbox; default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'",
+        )
+        .header("X-Content-Type-Options", "nosniff")
+        .type("text/html; charset=utf-8")
+        .send(result.value);
     },
   );
 }

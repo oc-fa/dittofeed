@@ -81,13 +81,13 @@ async function computePropertiesForManualSegment({
     client: workflowClient,
   });
 
-  // Gather dependencies for targeted recompute: subscribed journeys, integrations, and core user properties
+  // Gather dependencies for targeted recompute: subscribed journeys, integrations, and workspace user properties
+  // (including email/phone/traits uploaded in the CSV so triggered journeys immediately see them)
   const [journeys, integrations, userProperties] = await Promise.all([
     findRunningJourneys({ workspaceId }),
     findAllIntegrationResources({ workspaceId }),
     findAllUserPropertyResources({
       workspaceId,
-      names: ["id", "anonymousId"],
     }),
   ]);
 

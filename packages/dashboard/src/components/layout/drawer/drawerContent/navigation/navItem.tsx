@@ -4,6 +4,7 @@ import {
   ListItemText,
   Tooltip,
   Typography,
+  useMediaQuery,
 } from "@mui/material";
 // material-ui
 import { useTheme } from "@mui/material/styles";
@@ -20,13 +21,24 @@ function NavItem({ item, level }: { level: number; item: MenuItem }) {
   const theme = useTheme();
   const Icon = item.icon;
   const path = useRouter();
-  const isSelected = item.url === path.asPath;
+  const isSelected =
+    item.url === path.asPath ||
+    (item.id === "api-reference" && path.asPath.startsWith("/api-reference")) ||
+    (item.id === "user-guide" && path.asPath.startsWith("/user-guide"));
   const drawerOpen = useAppStore((state) => state.drawerOpen);
+  const toggleDrawer = useAppStore((state) => state.toggleDrawer);
+  const matchDownMD = useMediaQuery(theme.breakpoints.down("md"));
   const textColor = "text.primary";
   const iconSelectedColor = "primary.main";
   const description = item.disabled
     ? `Coming Soon: ${item.description}`
     : item.description;
+
+  const handleClick = () => {
+    if (matchDownMD && drawerOpen) {
+      toggleDrawer();
+    }
+  };
 
   return (
     <Tooltip title={description} placement="right" arrow>
@@ -37,6 +49,7 @@ function NavItem({ item, level }: { level: number; item: MenuItem }) {
           target={item.external ? "_blank" : "_self"}
           component={item.external ? "a" : Link}
           selected={isSelected}
+          onClick={handleClick}
           sx={{
             zIndex: 1201,
             pl: drawerOpen ? `${level * 28}px` : 1.5,

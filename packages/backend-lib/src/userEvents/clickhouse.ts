@@ -87,8 +87,8 @@ export const GROUP_TABLES = [
   `
     CREATE TABLE IF NOT EXISTS user_group_assignments (
       workspace_id LowCardinality(String),
-      group_id LowCardinality(String),
-      user_id LowCardinality(String),
+      group_id String,
+      user_id String,
       assigned Boolean,
       assigned_at DateTime64(3) DEFAULT now64(3)
     )

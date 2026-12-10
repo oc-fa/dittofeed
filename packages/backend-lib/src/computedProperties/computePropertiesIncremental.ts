@@ -23,6 +23,24 @@ import { getSubscribedSegments, triggerSegmentEntryJourney } from "../journeys";
 import logger from "../logger";
 import { getMeter, withSpan, withSpanSync } from "../openTelemetry";
 import { getContext } from "../temporal/activity";
+
+let COMPUTE_PROPERTIES_CH_CLIENT: ReturnType<
+  typeof createClickhouseClient
+> | null = null;
+
+function getComputePropertiesClickhouseClient() {
+  if (!COMPUTE_PROPERTIES_CH_CLIENT) {
+    COMPUTE_PROPERTIES_CH_CLIENT = createClickhouseClient({
+      requestTimeout: config().clickhouseComputePropertiesRequestTimeout,
+    });
+  }
+  return COMPUTE_PROPERTIES_CH_CLIENT;
+}
+
+function getComputePropertiesMaxExecutionTimeSeconds(): number | undefined {
+  const ms = config().clickhouseComputePropertiesMaxExecutionTime;
+  return ms !== undefined ? Math.max(1, Math.ceil(ms / 1000)) : undefined;
+}
 import {
   BroadcastSegmentNode,
   ComputedAssignment,
@@ -3085,9 +3103,7 @@ export async function computeState({
 
     const nowSeconds = now / 1000;
     const workspaceIdClause = qb.addQueryValue(workspaceId, "String");
-    const clickhouseClient = createClickhouseClient({
-      requestTimeout: config().clickhouseComputePropertiesRequestTimeout,
-    });
+    const clickhouseClient = getComputePropertiesClickhouseClient();
 
     const queries = Array.from(subQueriesWithPeriods.entries()).flatMap(
       ([period, periodSubQueries]) => {
@@ -3156,7 +3172,7 @@ export async function computeState({
                 wait_end_of_query: 1,
                 function_json_value_return_type_allow_complex: 1,
                 max_execution_time:
-                  config().clickhouseComputePropertiesMaxExecutionTime,
+                  getComputePropertiesMaxExecutionTimeSeconds(),
               },
             },
             {
@@ -3216,7 +3232,7 @@ async function execAssignmentQueryGroup({
                   clickhouse_settings: {
                     wait_end_of_query: 1,
                     max_execution_time:
-                      config().clickhouseComputePropertiesMaxExecutionTime,
+                      getComputePropertiesMaxExecutionTimeSeconds(),
                   },
                 },
                 { clickhouseClient },
@@ -3242,7 +3258,7 @@ async function execAssignmentQueryGroup({
             clickhouse_settings: {
               wait_end_of_query: 1,
               max_execution_time:
-                config().clickhouseComputePropertiesMaxExecutionTime,
+                getComputePropertiesMaxExecutionTimeSeconds(),
             },
           },
           { clickhouseClient },
@@ -3272,9 +3288,7 @@ export async function computeAssignments({
     const idUserProperty = userProperties.find(
       (up) => up.definition.type === UserPropertyDefinitionType.Id,
     );
-    const clickhouseClient = createClickhouseClient({
-      requestTimeout: config().clickhouseComputePropertiesRequestTimeout,
-    });
+    const clickhouseClient = getComputePropertiesClickhouseClient();
 
     for (const segment of segments) {
       // eslint-disable-next-line @typescript-eslint/no-loop-func
@@ -3952,9 +3966,7 @@ class AssignmentProcessor {
       let retrieved = this.pageSize;
       while (retrieved >= this.pageSize) {
         const qb = new ClickHouseQueryBuilder();
-        const clickhouseClient = createClickhouseClient({
-          requestTimeout: config().clickhouseComputePropertiesRequestTimeout,
-        });
+        const clickhouseClient = getComputePropertiesClickhouseClient();
         const currentCursor = cursor;
         const results = await withSpan(
           { name: "process-assignments-query-page" },
@@ -4002,7 +4014,7 @@ class AssignmentProcessor {
                   clickhouse_settings: {
                     wait_end_of_query: 1,
                     max_execution_time:
-                      config().clickhouseComputePropertiesMaxExecutionTime,
+                      getComputePropertiesMaxExecutionTimeSeconds(),
                     join_algorithm: "grace_hash",
                   },
                 },

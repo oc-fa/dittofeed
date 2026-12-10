@@ -1,0 +1,98 @@
+---
+title: "Email Channels & IP Warming"
+description: "Configure multiple outbound email accounts per workspace and enforce Day 1–30 per-domain IP warming schedules."
+---
+
+Dittofeed lets each workspace configure **multiple outbound email server channels**—including multiple accounts of the same provider (for example, **SendGrid Transactional** and **SendGrid Marketing** side-by-side)—and layer independent **Day 1–30 per-domain IP warming** schedules and real-time UTC rate limiting on top of each channel.
+
+Navigate to **Messaging → Email Channels** (`/dashboard/email-channels`) to manage channels and view live warmup progress.
+
+## Multi-Account Outbound Email Channels
+
+Each workspace can create as many named email channels as needed across all supported providers:
+
+- **SendGrid** (API key + optional event webhook key; isolated `MailService` instance per send so concurrent accounts never collide)
+- **Postmark** (Server API token, optional Message Stream, webhook key)
+- **Amazon SES** (AWS Access Key ID, Secret Access Key, Region, optional custom endpoint)
+- **Resend** (API key + optional webhook signing secret)
+- **Mailchimp Transactional / Mandrill** (API key + optional webhook key)
+- **SMTP** (Host, Port, optional Username and Password — e.g. `mailpit:1025` for local testing)
+
+### Creating and Managing Channels
+
+1. Click **Add Email Channel** in the top-right corner of the **Email Channels** page.
+2. Enter a unique **Channel / Account Name** within the workspace (for example, `SendGrid Transactional IP-1` or `SendGrid Marketing IP-2`).
+3. Select the **Email Service Provider** and enter its credentials.
+4. Optionally enable **Set as workspace default outbound email channel** and specify a **Default "From" Address**.
+5. Click **Create Channel**.
+
+<Info>
+Each channel stores its credentials in a dedicated workspace-scoped `Secret` record. API responses only return masked previews (such as `••••5678`) and never expose raw API keys or passwords.
+</Info>
+
+## Outbound Domain Warmup & ISP Throttling
+
+Select any channel card at the top of the **Email Channels** page to configure its dedicated IP warming policy:
+
+| Setting | Description |
+| --- | --- |
+| **Enable domain warmup rate limiting** | Turns atomic per-domain daily and hourly enforcement ON or OFF for the selected channel. |
+| **Default warmup start date (UTC)** | Day 1 UTC date (`YYYY-MM-DD`) used for all domain rules unless a rule defines its own start date. |
+| **Spread daily cap evenly across 24 hours** | When enabled, automatically computes an hourly burst cap of `ceil(dailyCap / 24)` for any row whose **Max / Hour** is `0`. |
+| **Default daily limit (other domains)** | Fallback daily cap for recipient domains not matched by any explicit ISP rule (`0` = unlimited). |
+| **Default hourly limit (other domains)** | Fallback hourly cap for unmatched recipient domains (`0` = derive from daily cap if spread is enabled, or unlimited). |
+| **Re-queue jitter (seconds)** | Random jitter added to retry deferral windows after an hour/day reset to prevent thundering-herd spikes (default `30`). |
+
+## Per-Domain Day 1–30 Warmup Schedules
+
+Each row in the **Per-Domain Day 1–30 Warmup Schedules** table controls an independent recipient domain or ISP group:
+
+- **Domain(s) / ISP Group:** Comma-separated list of recipient domains sharing a single quota bucket (for example, `gmail.com, googlemail.com` or `outlook.com, hotmail.com, live.com, msn.com`).
+- **Start Date (opt.):** Optional per-ISP Day 1 UTC start date override (`YYYY-MM-DD`).
+- **Day 1–30 Daily Schedule (`Day:Emails`):** Milestone ramp string such as `1:5000, 3:10000, 7:20000, 10:40000, 15:70000, 20:100000`. Each milestone applies from that day forward until the next milestone.
+- **Visual Day 1–30 Calendar Editor:** Click the calendar icon on any row to open the 30-day grid modal, edit individual days directly, or auto-fill a **Linear** or **Exponential** ramp curve from Day 1 to Day 30.
+- **Max / Hour (opt.):** Explicit hourly burst cap. Leave `0` to automatically spread the daily cap evenly across 24 hours.
+
+### Built-in 100k ISP Presets
+
+Click **Load 100k ISP Presets** to populate four ready-to-use ISP warmup groups:
+
+| ISP Group | Domains | Day 1 → Day 20+ Ramp |
+| --- | --- | --- |
+| **Gmail** | `gmail.com, googlemail.com` | `1:5000, 3:10000, 7:20000, 10:40000, 15:70000, 20:100000` |
+| **Microsoft** | `outlook.com, hotmail.com, live.com, msn.com` | `1:5000, 3:10000, 7:20000, 10:40000, 15:70000, 20:100000` |
+| **Yahoo / AOL** | `yahoo.com, ymail.com, aol.com` | `1:5000, 3:10000, 7:20000, 10:40000, 15:70000, 20:100000` |
+| **Apple iCloud** | `icloud.com, me.com, mac.com` | `1:2500, 3:5000, 7:10000, 10:20000, 15:35000, 20:50000` |
+
+Click **Save Warmup Settings** after editing rules or toggles to persist changes.
+
+## Live Warmup Progress & 30-Day Status View
+
+Below the schedule editor, every outbound email channel provides two real-time observability panels:
+
+1. **Live Warmup Progress (Current UTC Day & Hour):** Displays each ISP/domain bucket, its current **Active Day** (`Day 1`–`Day 30`), **Today (UTC)** sent/limit progress bar, **This Hour (UTC)** sent/limit progress bar, deferred counts, and **Next Reset** countdowns (`Hour` and `Day`). Includes **Refresh** and **Reset Counters** controls.
+2. **First 30 Days Warmup Status & Counts (Days 1–30):** Provides tabs per ISP bucket, 30-day KPI summary cards (**Active Warmup Day**, **30-Day Cumulative Cap**, **30-Day Total Sent**, **30-Day Deferred**), and a complete 30-day table showing each UTC date, target cap, sent count, deferred count, percentage progress bar, and status badge (`Active Today`, `Completed`, or `Upcoming`).
+
+## Runtime Enforcement & Deferral Behavior
+
+During outbound email delivery (`sendEmail`), Dittofeed enforces warmup limits atomically in PostgreSQL:
+
+1. Before calling the email provider API, Dittofeed extracts the recipient domain, resolves the matching ISP bucket for the channel, and locks the channel's daily (`utcHour = -1`) and current hourly (`utcHour = 0..23`) counter rows with `SELECT ... FOR UPDATE`.
+2. If both daily and hourly counts are within budget, both counters increment atomically and the email is dispatched immediately.
+3. If the provider API returns an error or throws an exception, the reserved warmup slot is automatically released so failed sends do not consume quota.
+4. If the daily or hourly cap is reached, Dittofeed increments the bucket's `deferredCount` and throws a retryable `EmailWarmupDeferredError` containing the computed `retryAfterSeconds` (plus configured jitter), allowing Temporal workers to retry cleanly in the next window while sends to other domains proceed immediately.
+
+## REST API Endpoints
+
+All email channel and warmup endpoints are available under `/api/email-channels` and `/api/admin/email-channels`:
+
+```http
+GET    /api/email-channels?workspaceId=<workspaceId>
+POST   /api/email-channels
+PUT    /api/email-channels/:id
+DELETE /api/email-channels/:id?workspaceId=<workspaceId>
+
+GET    /api/email-channels/:id/warmup?workspaceId=<workspaceId>
+PUT    /api/email-channels/:id/warmup
+POST   /api/email-channels/:id/warmup/reset
+```

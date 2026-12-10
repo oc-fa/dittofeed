@@ -157,6 +157,16 @@ export default async function settingsController(fastify: FastifyInstance) {
     async (request, reply) => {
       const { workspaceId, smsProviderId } = request.body;
 
+      const ownedProvider = await db().query.smsProvider.findFirst({
+        where: and(
+          eq(schema.smsProvider.id, smsProviderId),
+          eq(schema.smsProvider.workspaceId, workspaceId),
+        ),
+      });
+      if (!ownedProvider) {
+        return reply.status(400).send();
+      }
+
       await upsert({
         table: schema.defaultSmsProvider,
         values: {
@@ -228,6 +238,17 @@ export default async function settingsController(fastify: FastifyInstance) {
       const { workspaceId, fromAddress } = request.body;
       let resource: DefaultEmailProviderResource;
       if ("emailProviderId" in request.body) {
+        const ownedProvider = await db().query.emailProvider.findFirst({
+          where: and(
+            eq(schema.emailProvider.id, request.body.emailProviderId),
+            eq(schema.emailProvider.workspaceId, workspaceId),
+          ),
+        });
+        if (!ownedProvider) {
+          return reply.status(400).send({
+            message: "Invalid payload. Email provider not found in workspace.",
+          });
+        }
         resource = request.body;
       } else {
         const emailProvider = await db().query.emailProvider.findFirst({

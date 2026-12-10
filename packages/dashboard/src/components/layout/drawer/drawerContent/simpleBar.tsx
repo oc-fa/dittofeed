@@ -1,39 +1,7 @@
 // material-ui
 import { Box, SxProps, Theme } from "@mui/material";
-import { alpha, styled } from "@mui/material/styles";
+import { alpha, useTheme } from "@mui/material/styles";
 import React from "react";
-import { BrowserView, MobileView } from "react-device-detect";
-// third-party
-import SimpleBar from "simplebar-react";
-
-// root style
-const RootStyle = styled(BrowserView)({
-  flexGrow: 1,
-  height: "100%",
-  overflow: "hidden",
-});
-
-// scroll bar wrapper
-const SimpleBarStyle = styled(SimpleBar)(({ theme }) => ({
-  maxHeight: "100%",
-  "& .simplebar-scrollbar": {
-    "&:before": {
-      backgroundColor: alpha(theme.palette.grey[500], 0.48),
-    },
-    "&.simplebar-visible:before": {
-      opacity: 1,
-    },
-  },
-  "& .simplebar-track.simplebar-vertical": {
-    width: 10,
-  },
-  "& .simplebar-track.simplebar-horizontal .simplebar-scrollbar": {
-    height: 6,
-  },
-  "& .simplebar-mask": {
-    zIndex: "inherit",
-  },
-}));
 
 // ==============================|| SIMPLE SCROLL BAR  ||============================== //
 
@@ -44,16 +12,30 @@ export default function SimpleBarScroll({
   children?: React.ReactElement;
   sx?: SxProps<Theme>;
 }) {
+  const theme = useTheme();
   return (
-    <>
-      <RootStyle>
-        <SimpleBarStyle timeout={500} clickOnTrack={false} sx={sx}>
-          {children}
-        </SimpleBarStyle>
-      </RootStyle>
-      <MobileView>
-        <Box sx={{ overflowX: "auto", ...sx }}>{children}</Box>
-      </MobileView>
-    </>
+    <Box
+      sx={{
+        flexGrow: 1,
+        height: "100%",
+        overflowY: "auto",
+        overflowX: "hidden",
+        display: "flex",
+        flexDirection: "column",
+        "&::-webkit-scrollbar": {
+          width: 8,
+        },
+        "&::-webkit-scrollbar-thumb": {
+          backgroundColor: alpha(theme.palette.grey[500], 0.35),
+          borderRadius: 4,
+        },
+        "&::-webkit-scrollbar-track": {
+          backgroundColor: "transparent",
+        },
+        ...sx,
+      }}
+    >
+      {children}
+    </Box>
   );
 }

@@ -85,12 +85,22 @@ export const kafkaProducerConfig: ProducerConfig = {
 };
 
 let KAFKA_PRODUCER: null | Producer = null;
+let KAFKA_PRODUCER_PROMISE: Promise<Producer> | null = null;
 
-export async function kafkaProducer() {
-  if (!KAFKA_PRODUCER) {
-    const producer = kafka().producer(kafkaProducerConfig);
-    await producer.connect();
-    KAFKA_PRODUCER = producer;
+export async function kafkaProducer(): Promise<Producer> {
+  if (KAFKA_PRODUCER) {
+    return KAFKA_PRODUCER;
   }
-  return KAFKA_PRODUCER;
+  if (!KAFKA_PRODUCER_PROMISE) {
+    KAFKA_PRODUCER_PROMISE = (async () => {
+      const producer = kafka().producer(kafkaProducerConfig);
+      await producer.connect();
+      KAFKA_PRODUCER = producer;
+      return producer;
+    })().catch((err: unknown) => {
+      KAFKA_PRODUCER_PROMISE = null;
+      throw err;
+    });
+  }
+  return KAFKA_PRODUCER_PROMISE;
 }

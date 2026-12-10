@@ -227,6 +227,7 @@ export const emailProvider = pgTable(
     id: uuid().primaryKey().defaultRandom().notNull(),
     workspaceId: uuid().notNull(),
     type: text().notNull(),
+    name: text(),
     apiKey: text(),
     createdAt: timestamp({ precision: 3, mode: "date" }).defaultNow().notNull(),
     updatedAt: timestamp({ precision: 3, mode: "date" })
@@ -236,10 +237,15 @@ export const emailProvider = pgTable(
     secretId: uuid(),
   },
   (table) => [
-    uniqueIndex("EmailProvider_workspaceId_type_key").using(
+    index("EmailProvider_workspaceId_type_idx").using(
       "btree",
-      table.workspaceId.asc().nullsLast().op("uuid_ops"), // Change from text_ops
+      table.workspaceId.asc().nullsLast().op("uuid_ops"),
       table.type.asc().nullsLast().op("text_ops"),
+    ),
+    uniqueIndex("EmailProvider_workspaceId_name_key").using(
+      "btree",
+      table.workspaceId.asc().nullsLast().op("uuid_ops"),
+      table.name.asc().nullsLast().op("text_ops"),
     ),
     foreignKey({
       columns: [table.workspaceId],
@@ -1138,6 +1144,100 @@ export const subscriptionManagementTemplate = pgTable(
       columns: [table.workspaceId],
       foreignColumns: [workspace.id],
       name: "SubscriptionManagementTemplate_workspaceId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+  ],
+);
+
+export const emailWarmupConfig = pgTable(
+  "EmailWarmupConfig",
+  {
+    id: uuid().primaryKey().defaultRandom().notNull(),
+    workspaceId: uuid().notNull(),
+    emailProviderId: uuid().notNull(),
+    enabled: boolean().default(false).notNull(),
+    defaultStartDate: text().notNull(),
+    spreadEvenlyAcross24Hours: boolean().default(true).notNull(),
+    defaultDailyLimit: integer().default(0).notNull(),
+    defaultHourlyLimit: integer().default(0).notNull(),
+    requeueJitterSeconds: integer().default(30).notNull(),
+    domainRules: jsonb().default([]).notNull(),
+    createdAt: timestamp({ precision: 3, mode: "date" }).defaultNow().notNull(),
+    updatedAt: timestamp({ precision: 3, mode: "date" })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("EmailWarmupConfig_emailProviderId_key").using(
+      "btree",
+      table.emailProviderId.asc().nullsLast().op("uuid_ops"),
+    ),
+    index("EmailWarmupConfig_workspaceId_idx").using(
+      "btree",
+      table.workspaceId.asc().nullsLast().op("uuid_ops"),
+    ),
+    foreignKey({
+      columns: [table.workspaceId],
+      foreignColumns: [workspace.id],
+      name: "EmailWarmupConfig_workspaceId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    foreignKey({
+      columns: [table.emailProviderId],
+      foreignColumns: [emailProvider.id],
+      name: "EmailWarmupConfig_emailProviderId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+  ],
+);
+
+export const emailWarmupCounter = pgTable(
+  "EmailWarmupCounter",
+  {
+    id: uuid().primaryKey().defaultRandom().notNull(),
+    workspaceId: uuid().notNull(),
+    emailProviderId: uuid().notNull(),
+    bucketKey: text().notNull(),
+    utcDate: text().notNull(),
+    utcHour: integer().notNull(),
+    sentCount: integer().default(0).notNull(),
+    deferredCount: integer().default(0).notNull(),
+    updatedAt: timestamp({ precision: 3, mode: "date" })
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex(
+      "EmailWarmupCounter_emailProviderId_bucketKey_utcDate_utcHour_key",
+    ).using(
+      "btree",
+      table.emailProviderId.asc().nullsLast().op("uuid_ops"),
+      table.bucketKey.asc().nullsLast().op("text_ops"),
+      table.utcDate.asc().nullsLast().op("text_ops"),
+      table.utcHour.asc().nullsLast(),
+    ),
+    index("EmailWarmupCounter_workspaceId_emailProviderId_utcDate_idx").using(
+      "btree",
+      table.workspaceId.asc().nullsLast().op("uuid_ops"),
+      table.emailProviderId.asc().nullsLast().op("uuid_ops"),
+      table.utcDate.asc().nullsLast().op("text_ops"),
+    ),
+    foreignKey({
+      columns: [table.workspaceId],
+      foreignColumns: [workspace.id],
+      name: "EmailWarmupCounter_workspaceId_fkey",
+    })
+      .onUpdate("cascade")
+      .onDelete("cascade"),
+    foreignKey({
+      columns: [table.emailProviderId],
+      foreignColumns: [emailProvider.id],
+      name: "EmailWarmupCounter_emailProviderId_fkey",
     })
       .onUpdate("cascade")
       .onDelete("cascade"),

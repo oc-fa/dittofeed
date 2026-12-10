@@ -699,6 +699,7 @@ export async function buildSegmentsFile({
       ),
     findAllUserPropertyAssignmentsForWorkspace({
       workspaceId,
+      userProperties: identifiers,
     }),
     getWorkspaceSegmentAssignments({ workspaceId }),
   ]);
@@ -895,11 +896,19 @@ function filterEvent(
         break;
       }
       case SegmentOperatorType.LessThan: {
+        if (value === null || value === undefined || value === "") {
+          mismatched = true;
+          break;
+        }
         const numValue = Number(value);
         mismatched = Number.isNaN(numValue) || numValue >= operator.value;
         break;
       }
       case SegmentOperatorType.GreaterThanOrEqual: {
+        if (value === null || value === undefined || value === "") {
+          mismatched = true;
+          break;
+        }
         const numValue = Number(value);
         mismatched = Number.isNaN(numValue) || numValue < operator.value;
         break;

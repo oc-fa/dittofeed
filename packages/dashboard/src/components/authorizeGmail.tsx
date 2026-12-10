@@ -1,8 +1,7 @@
 import CheckIcon from "@mui/icons-material/Check";
 import { Box, Button, Typography } from "@mui/material";
 import { CompletionStatus, OauthFlowEnum } from "isomorphic-lib/src/types";
-import { useRouter } from "next/router";
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import { useAppStorePick } from "../lib/appStore";
 import { useUniversalRouter } from "../lib/authModeProvider";
@@ -15,12 +14,24 @@ export function AuthorizeGmail({
   disabled?: boolean;
   onAuthorize?: () => void;
 }) {
-  const router = useRouter();
   const universalRouter = useUniversalRouter();
   const { workspace } = useAppStorePick(["workspace"]);
   const { data, isLoading, refetch } = useGmailAuthorizationQuery();
   const isAuthorized = data?.authorized ?? false;
   const [isPopupOpen, setIsPopupOpen] = useState(false);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (isAuthorized && onAuthorize) {
@@ -53,12 +64,20 @@ export function AuthorizeGmail({
     );
 
     if (popup) {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
       setIsPopupOpen(true);
-      const timer = setInterval(async () => {
+      pollIntervalRef.current = setInterval(async () => {
         if (popup.closed) {
-          clearInterval(timer);
-          setIsPopupOpen(false);
-          await refetch();
+          if (pollIntervalRef.current) {
+            clearInterval(pollIntervalRef.current);
+            pollIntervalRef.current = null;
+          }
+          if (isMountedRef.current) {
+            setIsPopupOpen(false);
+            await refetch();
+          }
         }
       }, 500);
     } else {
@@ -69,7 +88,6 @@ export function AuthorizeGmail({
     isPopupOpen,
     isAuthorized,
     disabled,
-    router.asPath,
     universalRouter,
     refetch,
   ]);

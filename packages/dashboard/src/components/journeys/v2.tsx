@@ -67,30 +67,36 @@ export default function JourneyV2({ id }: { id: string }) {
     initJourneyState(stateFromJourney);
   }, !!journey);
 
-  // Update journey when draft changes.
+  // Debounce journey draft updates to avoid firing PUT /api/journeys on every keystroke/drag tick
   useEffect(() => {
     if (!journey || !viewDraft) {
-      return;
+      return undefined;
     }
-    if (
-      !shouldDraftBeUpdated({
-        definition: journey.definition,
-        draft: journey.draft,
-        journeyEdges,
-        journeyNodes,
-        journeyNodesIndex,
-      })
-    ) {
-      return;
-    }
-    const upsertPayload: JourneyUpdate = {
-      name: journey.name,
-      draft: journeyStateToDraft({
-        journeyEdges,
-        journeyNodes,
-      }),
+    const timer = setTimeout(() => {
+      if (
+        !shouldDraftBeUpdated({
+          definition: journey.definition,
+          draft: journey.draft,
+          journeyEdges,
+          journeyNodes,
+          journeyNodesIndex,
+        })
+      ) {
+        return;
+      }
+      const upsertPayload: JourneyUpdate = {
+        name: journey.name,
+        draft: journeyStateToDraft({
+          journeyEdges,
+          journeyNodes,
+        }),
+      };
+      updateJourney(upsertPayload);
+    }, 400);
+
+    return () => {
+      clearTimeout(timer);
     };
-    updateJourney(upsertPayload);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [journey, journeyEdges, journeyNodes, journeyNodesIndex, viewDraft]);
 

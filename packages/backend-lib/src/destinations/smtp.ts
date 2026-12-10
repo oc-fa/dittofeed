@@ -34,7 +34,10 @@ export async function sendMail({
   username,
   password,
   from,
+  name,
   to,
+  cc,
+  bcc,
   subject,
   body,
   attachments,
@@ -53,9 +56,12 @@ export async function sendMail({
         : undefined,
   });
   try {
+    const formattedFrom = name ? { name, address: from } : from;
     const response = await transport.sendMail({
-      from,
+      from: formattedFrom,
       to,
+      cc,
+      bcc,
       subject,
       html: body,
       replyTo,

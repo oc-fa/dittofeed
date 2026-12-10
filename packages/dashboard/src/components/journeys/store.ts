@@ -2293,7 +2293,7 @@ export function shouldDraftBeUpdated({
     );
   }
   if (!definition) {
-    throw new Error("definition should exist if draft is undefined");
+    return true;
   }
   const draftFromStateResult = journeyDefinitionFromState({
     state: {
@@ -2326,5 +2326,11 @@ export function journeyResourceToState(
     };
     return journeyToState(resource);
   }
-  throw new Error("journey resource has no definition or draft");
+  const fallbackNodes = layoutNodes(DEFAULT_JOURNEY_NODES, DEFAULT_EDGES);
+  return {
+    journeyName: journey.name,
+    journeyNodes: fallbackNodes,
+    journeyEdges: DEFAULT_EDGES,
+    journeyNodesIndex: buildNodesIndex(fallbackNodes),
+  };
 }

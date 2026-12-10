@@ -411,21 +411,9 @@ export async function refreshGmailAccessToken({
       return null;
     }
 
-    // Persist the newly obtained tokens (this will encrypt them)
-    await persistGmailTokens({
-      workspaceId,
-      workspaceOccupantId,
-      workspaceOccupantType,
-      email: "placeholder",
-      tokens: newCredentials,
-    });
-
-    // Return the new unencrypted tokens
+    // Compute preserved refresh token before persisting so Google omitting refresh_token never wipes it
     const newRefreshToken = newCredentials.refresh_token ?? tokens.refreshToken;
     if (!newRefreshToken) {
-      // This case should be rare if the initial tokens.refreshToken was valid.
-      // If Google stops returning a refresh token AND the old one was somehow lost/invalid,
-      // then we have an issue. For now, logging and potentially failing more gracefully.
       logger().error(
         {
           workspaceId,
@@ -435,6 +423,18 @@ export async function refreshGmailAccessToken({
       );
       return null;
     }
+
+    // Persist the newly obtained tokens (this will encrypt them)
+    await persistGmailTokens({
+      workspaceId,
+      workspaceOccupantId,
+      workspaceOccupantType,
+      email: tokens.email,
+      tokens: {
+        ...newCredentials,
+        refresh_token: newRefreshToken,
+      },
+    });
 
     return {
       email: tokens.email,

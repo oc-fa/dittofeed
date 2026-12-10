@@ -331,6 +331,19 @@ export async function enqueueRecompute({
       .getHandle(COMPUTE_PROPERTIES_QUEUE_WORKFLOW_ID)
       .signal(addWorkspacesSignalV2, { workspaces: items });
   } catch (e) {
+    if (
+      e instanceof WorkflowNotFoundError ||
+      (e instanceof Error && e.message.includes("no rows in result set"))
+    ) {
+      logger().warn(
+        {
+          err: e,
+          itemCount: items.length,
+        },
+        "Compute properties queue workflow is not running; skipping explicit recompute signal.",
+      );
+      return;
+    }
     logger().error(
       {
         err: e,

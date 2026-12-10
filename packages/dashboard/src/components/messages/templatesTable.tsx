@@ -1,3 +1,4 @@
+import UserGuideLink from "../userGuide/userGuideLink";
 import {
   Add as AddIcon,
   ArrowDownward,
@@ -652,7 +653,10 @@ export default function TemplatesTable({
   return (
     <Stack spacing={2} sx={{ width: "100%", height: "100%" }}>
       <Stack direction="row" justifyContent="space-between" alignItems="center">
-        <Typography variant="h4">Message Templates</Typography>
+        <Stack direction="row" spacing={1.5} alignItems="center">
+          <Typography variant="h4">Message Templates</Typography>
+          <UserGuideLink slug="templates" label="Templates Guide" />
+        </Stack>
         <Button
           variant="contained"
           onClick={() => setDialogOpen(true)}

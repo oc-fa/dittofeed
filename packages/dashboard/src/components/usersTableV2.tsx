@@ -828,8 +828,6 @@ function UsersTableInner({
   segmentNameOverride,
   subscriptionGroupAction,
 }: UsersTableInnerProps) {
-  useAppStore();
-
   // Get store state and actions
   const store = useUsersTableStore();
   const {

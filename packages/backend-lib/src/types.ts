@@ -653,6 +653,8 @@ export const PostMarkEvent = Type.Composite([
     BouncedAt: Type.Optional(Type.String()),
     DeliveredAt: Type.Optional(Type.String()),
     ReceivedAt: Type.Optional(Type.String()),
+    Recipient: Type.Optional(Type.String()),
+    Email: Type.Optional(Type.String()),
   }),
   MessageMetadataFields,
 ]);

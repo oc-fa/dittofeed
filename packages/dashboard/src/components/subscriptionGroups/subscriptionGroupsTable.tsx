@@ -1,3 +1,4 @@
+import UserGuideLink from "../userGuide/userGuideLink";
 import {
   Add as AddIcon,
   ArrowDownward,
@@ -430,7 +431,13 @@ export function SubscriptionGroupsTable({
           justifyContent="space-between"
           alignItems="center"
         >
-          <Typography variant="h4">Subscription Groups</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            <Typography variant="h4">Subscription Groups</Typography>
+            <UserGuideLink
+              slug="subscription-groups"
+              label="Subscription Groups Guide"
+            />
+          </Stack>
           <Button
             variant="contained"
             onClick={() => setDialogOpen(true)}

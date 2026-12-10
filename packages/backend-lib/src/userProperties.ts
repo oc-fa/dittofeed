@@ -7,6 +7,7 @@ import { schemaValidate } from "isomorphic-lib/src/resultHandling/schemaValidati
 import { assertUnreachable } from "isomorphic-lib/src/typeAssertions";
 import {
   fileUserPropertyToPerformed,
+  generateUserPropertyExampleValue,
   parseUserProperty as parseUserPropertyAssignment,
 } from "isomorphic-lib/src/userProperties";
 import jp from "jsonpath";
@@ -701,6 +702,12 @@ export async function upsertUserProperty(
 
   const canCreate = workspaceId && name && definition;
   const definitionUpdatedAt = definition ? new Date() : undefined;
+  const resolvedExampleValue =
+    exampleValue && exampleValue.trim().length > 0
+      ? exampleValue
+      : name && definition
+        ? generateUserPropertyExampleValue({ name, definition })
+        : exampleValue;
 
   if (!opts.skipProtectedCheck && protectedUserProperties.has(name)) {
     return err({
@@ -719,7 +726,7 @@ export async function upsertUserProperty(
           workspaceId,
           name,
           definition,
-          exampleValue,
+          exampleValue: resolvedExampleValue,
           definitionUpdatedAt,
         },
         target: [dbUserProperty.id],
@@ -728,7 +735,7 @@ export async function upsertUserProperty(
           name,
           definition,
           definitionUpdatedAt,
-          exampleValue,
+          exampleValue: resolvedExampleValue,
         },
       });
     } else {
@@ -739,12 +746,12 @@ export async function upsertUserProperty(
           workspaceId,
           name,
           definition,
-          exampleValue,
+          exampleValue: resolvedExampleValue,
         },
         set: {
           definition,
           definitionUpdatedAt,
-          exampleValue,
+          exampleValue: resolvedExampleValue,
         },
         target: [dbUserProperty.workspaceId, dbUserProperty.name],
       });

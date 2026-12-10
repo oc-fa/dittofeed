@@ -113,9 +113,11 @@ export async function sendSms({
       "signalwire error value",
     );
     if (SIGNAL_WIRE_RETRYABLE_ERROR_CODES.has(errorCode.toString())) {
-      throw new Error(
+      const retryableErr = new Error(
         `transient signalwire error: code=${errorCode} message=${errorMessage}`,
       );
+      (retryableErr as SignalWireApiError).code = errorCode.toString();
+      throw retryableErr;
     }
     return err({
       type: SmsProviderType.SignalWire,
@@ -124,17 +126,26 @@ export async function sendSms({
       status,
     });
   } catch (error) {
-    const signalWireErr = error as SignalWireApiError;
-    if (isRetryableSignalWireError(signalWireErr)) {
+    const signalWireErr = error as Partial<SignalWireApiError>;
+    if (
+      signalWireErr.code &&
+      SIGNAL_WIRE_RETRYABLE_ERROR_CODES.has(String(signalWireErr.code))
+    ) {
+      throw error;
+    }
+    if (isRetryableSignalWireError(signalWireErr as SignalWireApiError)) {
       throw new Error(
-        `transient signalwire error: code=${signalWireErr.code} message=${signalWireErr.message}`,
+        `transient signalwire error: code=${signalWireErr.code ?? "unknown"} message=${signalWireErr.message ?? "unknown"}`,
       );
     }
     return err({
       type: SmsProviderType.SignalWire,
-      errorCode: signalWireErr.code,
-      errorMessage: signalWireErr.message,
-      status: signalWireErr.status.toString(),
+      errorCode: String(signalWireErr.code ?? "unknown"),
+      errorMessage: signalWireErr.message ?? "Unknown SignalWire error",
+      status:
+        signalWireErr.status !== undefined
+          ? String(signalWireErr.status)
+          : "unknown",
     });
   }
 }

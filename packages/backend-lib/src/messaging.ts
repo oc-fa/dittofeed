@@ -16,6 +16,7 @@ import {
 } from "isomorphic-lib/src/resultHandling/schemaValidation";
 import { assertUnreachable } from "isomorphic-lib/src/typeAssertions";
 import { err, ok, Result } from "neverthrow";
+import pLimit from "p-limit";
 import { PostgresError } from "pg-error-enum";
 import { Message as PostMarkRequiredFields } from "postmark";
 import * as R from "remeda";
@@ -60,6 +61,11 @@ import {
   TwilioAuth,
 } from "./destinations/twilio";
 import {
+  EmailWarmupDeferredError,
+  releaseWarmupSlot,
+  reserveWarmupSlot,
+} from "./emailWarmup";
+import {
   getAndRefreshGmailAccessToken,
   sendGmailEmail,
   SendGmailEmailParams,
@@ -73,6 +79,10 @@ import {
   UnsubscribeHeaders,
 } from "./messaging/email";
 import { withSpan } from "./openTelemetry";
+import {
+  truncateWebhookResponseBody,
+  validateAndPinWebhookUrl,
+} from "./ssrf";
 import {
   getSubscriptionGroupDetails,
   getSubscriptionGroupsWithAssignments,
@@ -523,9 +533,91 @@ export interface SendMessageParametersBase {
   isPreview?: boolean;
 }
 
+export interface PreloadedEmailSendContext {
+  sendModelsResult: Result<
+    {
+      messageTemplateDefinition: MessageTemplateResourceDefinition;
+      subscriptionGroupSecret: string | null;
+    },
+    MessageSendFailure
+  >;
+  emailProviderResult: Result<
+    {
+      secret: EmailProviderSecret;
+      emailProviderId?: string;
+      workspaceId: string;
+    },
+    MessageSendFailure
+  >;
+  viewInBrowserSecret: string | undefined;
+  precompiledEmailBody: string | undefined;
+}
+
+export async function preloadEmailSendContext({
+  workspaceId,
+  templateId,
+  useDraft,
+  providerOverride,
+  emailProviderId,
+  workspaceOccupantId,
+  workspaceOccupantType,
+}: {
+  workspaceId: string;
+  templateId: string;
+  useDraft: boolean;
+  providerOverride?: EmailProviderTypeSchema;
+  emailProviderId?: string;
+  workspaceOccupantId?: string;
+  workspaceOccupantType?: string;
+}): Promise<PreloadedEmailSendContext> {
+  const [sendModelsResult, emailProviderResult, viewInBrowserSecretRecord] =
+    await Promise.all([
+      getSendMessageModels({
+        workspaceId,
+        templateId,
+        channel: ChannelType.Email,
+        useDraft,
+      }),
+      getEmailProvider({
+        workspaceId,
+        providerOverride,
+        emailProviderId,
+        workspaceOccupantId,
+        workspaceOccupantType,
+      }),
+      db().query.secret.findFirst({
+        where: and(
+          eq(dbSecret.workspaceId, workspaceId),
+          eq(dbSecret.name, SecretNames.ViewInBrowser),
+        ),
+      }),
+    ]);
+
+  let precompiledEmailBody: string | undefined;
+  if (
+    sendModelsResult.isOk() &&
+    sendModelsResult.value.messageTemplateDefinition.type === ChannelType.Email
+  ) {
+    const def = sendModelsResult.value.messageTemplateDefinition;
+    precompiledEmailBody =
+      def.emailContentsType === EmailContentsType.LowCode
+        ? toMjml({ content: def.body, mode: "render" })
+        : def.body;
+  }
+
+  return {
+    sendModelsResult,
+    emailProviderResult,
+    viewInBrowserSecret: viewInBrowserSecretRecord?.value ?? undefined,
+    precompiledEmailBody,
+  };
+}
+
 export interface SendMessageParametersEmail extends SendMessageParametersBase {
   channel: (typeof ChannelType)["Email"];
   providerOverride?: EmailProviderTypeSchema;
+  emailProviderId?: string;
+  preloaded?: PreloadedEmailSendContext;
 }
 
 export type SendMessageParametersSms = SendMessageParametersBase &
@@ -685,11 +777,30 @@ function getWebsiteFromFromEmail(from: string): string | null {
 
 async function getEmailProviderSecretForWorkspace({
   providerOverride,
+  emailProviderId,
   workspaceId,
 }: {
   workspaceId: string;
   providerOverride?: EmailProviderTypeSchema;
-}): Promise<Secret | null> {
+  emailProviderId?: string;
+}): Promise<{ secret: Secret; emailProviderId: string; workspaceId: string } | null> {
+  if (emailProviderId) {
+    const provider = await db().query.emailProvider.findFirst({
+      where: and(
+        eq(dbEmailProvider.workspaceId, workspaceId),
+        eq(dbEmailProvider.id, emailProviderId),
+      ),
+      with: {
+        secret: true,
+      },
+    });
+    if (!provider?.secret) return null;
+    return {
+      secret: provider.secret,
+      emailProviderId: provider.id,
+      workspaceId: provider.workspaceId,
+    };
+  }
   if (providerOverride) {
     const provider = await db().query.emailProvider.findFirst({
       where: and(
@@ -700,7 +811,12 @@ async function getEmailProviderSecretForWorkspace({
         secret: true,
       },
     });
-    return provider?.secret ?? null;
+    if (!provider?.secret) return null;
+    return {
+      secret: provider.secret,
+      emailProviderId: provider.id,
+      workspaceId: provider.workspaceId,
+    };
   }
   const defaultProvider = await db().query.defaultEmailProvider.findFirst({
     where: eq(dbDefaultEmailProvider.workspaceId, workspaceId),
@@ -713,7 +829,12 @@ async function getEmailProviderSecretForWorkspace({
     },
   });
 
-  return defaultProvider?.emailProvider.secret ?? null;
+  if (!defaultProvider?.emailProvider.secret) return null;
+  return {
+    secret: defaultProvider.emailProvider.secret,
+    emailProviderId: defaultProvider.emailProvider.id,
+    workspaceId: defaultProvider.emailProvider.workspaceId,
+  };
 }
 
 const PROVIDER_NOT_FOUND_ERROR = {
@@ -726,16 +847,19 @@ const PROVIDER_NOT_FOUND_ERROR = {
 async function getEmailProviderSecretForWorkspaceHierarchical({
   workspaceId,
   providerOverride,
+  emailProviderId,
 }: {
   workspaceId: string;
   providerOverride?: EmailProviderTypeSchema;
-}): Promise<Secret | null> {
-  const secret = await getEmailProviderSecretForWorkspace({
+  emailProviderId?: string;
+}): Promise<{ secret: Secret; emailProviderId: string; workspaceId: string } | null> {
+  const resolved = await getEmailProviderSecretForWorkspace({
     workspaceId,
     providerOverride,
+    emailProviderId,
   });
-  if (secret) {
-    return secret;
+  if (resolved) {
+    return resolved;
   }
   const workspace = await db().query.workspace.findFirst({
     where: eq(dbWorkspace.id, workspaceId),
@@ -747,21 +871,35 @@ async function getEmailProviderSecretForWorkspaceHierarchical({
   return getEmailProviderSecretForWorkspace({
     workspaceId: parentWorkspaceId,
     providerOverride,
+    emailProviderId,
   });
 }
 
 async function getEmailProvider({
   providerOverride,
+  emailProviderId,
   workspaceId,
   workspaceOccupantId,
   workspaceOccupantType,
 }: {
   workspaceId: string;
   providerOverride?: EmailProviderTypeSchema;
+  emailProviderId?: string;
   workspaceOccupantId?: string;
   workspaceOccupantType?: string;
-}): Promise<Result<EmailProviderSecret, MessageSendFailure>> {
+}): Promise<
+  Result<
+    {
+      secret: EmailProviderSecret;
+      emailProviderId?: string;
+      workspaceId: string;
+    },
+    MessageSendFailure
+  >
+> {
   let emailProviderSecret: EmailProviderSecret | null = null;
+  let resolvedEmailProviderId: string | undefined;
+  let resolvedWorkspaceId = workspaceId;
   if (providerOverride && !isWorkspaceWideProvider(providerOverride)) {
     if (
       !workspaceOccupantId ||
@@ -808,15 +946,17 @@ async function getEmailProvider({
         assertUnreachable(providerOverride);
     }
   } else {
-    const secret = await getEmailProviderSecretForWorkspaceHierarchical({
+    const resolved = await getEmailProviderSecretForWorkspaceHierarchical({
       workspaceId,
       providerOverride,
+      emailProviderId,
     });
-    if (!secret) {
+    if (!resolved) {
       logger().info(
         {
           workspaceId,
           providerOverride,
+          emailProviderId,
         },
         "email provider not found for workspace",
       );
@@ -824,7 +964,7 @@ async function getEmailProvider({
     }
 
     const secretConfigResult = schemaValidateWithErr(
-      secret.configValue,
+      resolved.secret.configValue,
       EmailProviderSecret,
     );
     if (secretConfigResult.isErr()) {
@@ -838,8 +978,14 @@ async function getEmailProvider({
       });
     }
     emailProviderSecret = secretConfigResult.value;
+    resolvedEmailProviderId = resolved.emailProviderId;
+    resolvedWorkspaceId = resolved.workspaceId;
   }
-  return ok(emailProviderSecret);
+  return ok({
+    secret: emailProviderSecret,
+    emailProviderId: resolvedEmailProviderId,
+    workspaceId: resolvedWorkspaceId,
+  });
 }
 
 export async function sendEmail({
@@ -850,40 +996,71 @@ export async function sendEmail({
   messageTags,
   userId,
   providerOverride,
+  emailProviderId,
   useDraft,
   isPreview,
+  preloaded,
 }: Omit<
   SendMessageParametersEmail,
   "channel"
 >): Promise<BackendMessageSendResult> {
-  const [getSendModelsResult, emailProviderResult, viewInBrowserSecretRecord] =
-    await Promise.all([
-      getSendMessageModels({
-        workspaceId,
-        templateId,
-        channel: ChannelType.Email,
-        useDraft,
-        subscriptionGroupDetails,
-      }),
-      getEmailProvider({
-        workspaceId,
-        providerOverride,
-        workspaceOccupantId: messageTags?.workspaceOccupantId,
-        workspaceOccupantType: messageTags?.workspaceOccupantType,
-      }),
-      db().query.secret.findFirst({
-        where: and(
-          eq(dbSecret.workspaceId, workspaceId),
-          eq(dbSecret.name, SecretNames.ViewInBrowser),
-        ),
-      }),
-    ]);
+  if (subscriptionGroupDetails && !inSubscriptionGroup(subscriptionGroupDetails)) {
+    const { type: subscriptionGroupType, action: subscriptionGroupAction } =
+      subscriptionGroupDetails;
+    return err({
+      type: InternalEventType.MessageSkipped,
+      variant: {
+        type: MessageSkippedType.SubscriptionState,
+        action: subscriptionGroupAction,
+        subscriptionGroupType,
+      },
+    });
+  }
+
+  let getSendModelsResult: PreloadedEmailSendContext["sendModelsResult"];
+  let emailProviderResult: PreloadedEmailSendContext["emailProviderResult"];
+  let viewInBrowserSecret: string | undefined;
+  let precompiledEmailBody: string | undefined;
+
+  if (preloaded) {
+    getSendModelsResult = preloaded.sendModelsResult;
+    emailProviderResult = preloaded.emailProviderResult;
+    viewInBrowserSecret = preloaded.viewInBrowserSecret;
+    precompiledEmailBody = preloaded.precompiledEmailBody;
+  } else {
+    const [modelsRes, providerRes, viewInBrowserSecretRecord] =
+      await Promise.all([
+        getSendMessageModels({
+          workspaceId,
+          templateId,
+          channel: ChannelType.Email,
+          useDraft,
+          subscriptionGroupDetails,
+        }),
+        getEmailProvider({
+          workspaceId,
+          providerOverride,
+          emailProviderId,
+          workspaceOccupantId: messageTags?.workspaceOccupantId,
+          workspaceOccupantType: messageTags?.workspaceOccupantType,
+        }),
+        db().query.secret.findFirst({
+          where: and(
+            eq(dbSecret.workspaceId, workspaceId),
+            eq(dbSecret.name, SecretNames.ViewInBrowser),
+          ),
+        }),
+      ]);
+    getSendModelsResult = modelsRes;
+    emailProviderResult = providerRes;
+    viewInBrowserSecret = viewInBrowserSecretRecord?.value ?? undefined;
+  }
+
   if (getSendModelsResult.isErr()) {
     return err(getSendModelsResult.error);
   }
   const { messageTemplateDefinition, subscriptionGroupSecret } =
     getSendModelsResult.value;
-  const viewInBrowserSecret = viewInBrowserSecretRecord?.value;
 
   if (messageTemplateDefinition.type !== ChannelType.Email) {
     return err({
@@ -898,7 +1075,9 @@ export async function sendEmail({
     messageTemplateDefinition.identifierKey ??
     CHANNEL_IDENTIFIERS[ChannelType.Email];
   let emailBody: string;
-  if (
+  if (precompiledEmailBody !== undefined) {
+    emailBody = precompiledEmailBody;
+  } else if (
     messageTemplateDefinition.emailContentsType === EmailContentsType.LowCode
   ) {
     const mjml = toMjml({
@@ -1163,9 +1342,54 @@ export async function sendEmail({
   if (emailProviderResult.isErr()) {
     return err(emailProviderResult.error);
   }
-  const emailProvider = emailProviderResult.value;
+  const {
+    secret: emailProvider,
+    emailProviderId: resolvedEmailProviderId,
+    workspaceId: resolvedProviderWorkspaceId,
+  } = emailProviderResult.value;
 
-  switch (emailProvider.type) {
+  let reservedWarmup:
+    | {
+        emailProviderId: string;
+        bucketKey: string;
+        utcDate: string;
+        utcHour: number;
+      }
+    | undefined;
+
+  if (!isPreview && resolvedEmailProviderId) {
+    const reservation = await reserveWarmupSlot({
+      workspaceId: resolvedProviderWorkspaceId,
+      emailProviderId: resolvedEmailProviderId,
+      recipientEmail: to,
+    });
+    if (!reservation.allowed && reservation.deferred) {
+      const { bucketKey, reason, retryAfterSeconds } = reservation.deferred;
+      logger().info(
+        {
+          workspaceId: resolvedProviderWorkspaceId,
+          emailProviderId: resolvedEmailProviderId,
+          bucketKey,
+          reason,
+          retryAfterSeconds,
+        },
+        "Email send deferred due to domain warmup limit",
+      );
+      throw new EmailWarmupDeferredError({
+        message: `Email send deferred (${reason}) for bucket ${bucketKey}; retry after ${retryAfterSeconds}s`,
+        retryAfterSeconds,
+        reason,
+        bucketKey,
+        emailProviderId: resolvedEmailProviderId,
+      });
+    }
+    reservedWarmup = reservation.reserved;
+  }
+
+  let sendResult: BackendMessageSendResult;
+  try {
+    sendResult = await (async (): Promise<BackendMessageSendResult> => {
+      switch (emailProvider.type) {
     case EmailProviderType.Smtp: {
       const { host, port } = emailProvider;
       if (!host) {
@@ -1178,7 +1402,7 @@ export async function sendEmail({
         });
       }
       const numPort = port?.length ? parseInt(port, 10) : undefined;
-      if (numPort && Number.isNaN(numPort)) {
+      if (numPort !== undefined && Number.isNaN(numPort)) {
         return err({
           type: InternalEventType.BadWorkspaceConfiguration,
           variant: {
@@ -1579,7 +1803,10 @@ export async function sendEmail({
         workspaceId,
         templateId,
       });
-      const metadata = R.pick(baseMetadata, MESSAGE_METADATA_FIELDS);
+      const metadata = {
+        ...R.pick(baseMetadata, MESSAGE_METADATA_FIELDS),
+        recipient: to,
+      };
       const mailData: PostMarkRequiredFields = {
         To: to,
         From: fromWithName,
@@ -1783,6 +2010,29 @@ export async function sendEmail({
       });
     }
   }
+    })();
+  } catch (e) {
+    if (reservedWarmup) {
+      await releaseWarmupSlot(reservedWarmup).catch((releaseErr: unknown) => {
+        logger().error(
+          { err: releaseErr, reservedWarmup },
+          "Failed to release warmup slot after send exception",
+        );
+      });
+    }
+    throw e;
+  }
+
+  if (sendResult.isErr() && reservedWarmup) {
+    await releaseWarmupSlot(reservedWarmup).catch((releaseErr: unknown) => {
+      logger().error(
+        { err: releaseErr, reservedWarmup },
+        "Failed to release warmup slot after send failure",
+      );
+    });
+  }
+
+  return sendResult;
 }
 
 export async function sendSms(
@@ -2333,14 +2583,23 @@ export async function sendWebhook({
     const responseType =
       renderedSecret?.responseType ?? renderedConfig.responseType;
     const url = renderedSecret?.url ?? renderedConfig.url;
+    if (!url) {
+      throw new Error("Missing webhook URL.");
+    }
+
+    const validatedTarget = await validateAndPinWebhookUrl(url);
 
     const response = await axios.request({
-      url,
+      url: validatedTarget.parsedUrl.toString(),
       method,
       params,
       data,
       responseType,
       headers: renderedHeaders,
+      httpAgent: validatedTarget.httpAgent,
+      httpsAgent: validatedTarget.httpsAgent,
+      maxRedirects: 0,
+      timeout: 15000,
     });
 
     const axiosHeaders =
@@ -2360,7 +2619,7 @@ export async function sendWebhook({
         response: {
           status: response.status,
           headers: axiosHeaders as WebhookResponse["headers"] | undefined,
-          body: response.data,
+          body: truncateWebhookResponseBody(response.data),
         } satisfies WebhookResponse,
       } satisfies MessageWebhookSuccess,
     });
@@ -2374,8 +2633,13 @@ export async function sendWebhook({
 
       response = {
         status: axiosResponse.status,
-        body: axiosResponse.data,
+        body: truncateWebhookResponseBody(axiosResponse.data),
         headers: responseHeaders,
+      };
+    } else if (e instanceof Error && !axios.isAxiosError(e)) {
+      response = {
+        status: 400,
+        body: e.message,
       };
     }
     return err({
@@ -2584,19 +2848,33 @@ export async function batchMessageUsers(
   // Convert getUsers response to UserPropertyAssignments format
   const userPropertiesMap = new Map(
     usersResult.value.users.map((user) => {
-      // Convert properties from getUsers format to UserPropertyAssignments format
+      // Convert properties from getUsers format to UserPropertyAssignments format keyed by property name
       const assignments: UserPropertyAssignments = {};
-      for (const [propertyId, property] of Object.entries(user.properties)) {
+      for (const property of Object.values(user.properties)) {
         // eslint-disable-next-line @typescript-eslint/no-unsafe-assignment
-        assignments[propertyId] = property.value;
+        assignments[property.name] = property.value;
       }
       return [user.id, assignments];
     }),
   );
 
-  // Process each user and send messages
+  // Preload shared template, email provider, secrets, and MJML once per batch (PERF-02)
+  const preloadedEmail =
+    params.channel === ChannelType.Email
+      ? await preloadEmailSendContext({
+          workspaceId,
+          templateId,
+          useDraft: false,
+          providerOverride: params.provider,
+        })
+      : undefined;
+
+  const limit = pLimit(10);
+
+  // Process each user and send messages with bounded concurrency
   const messagePromises: Promise<MessageSendResultWithResponseItem>[] =
-    users.map(async (user) => {
+    users.map((user) =>
+      limit(async () => {
       const messageId = user.messageId ?? randomUUID();
 
       try {
@@ -2652,6 +2930,7 @@ export async function batchMessageUsers(
               useDraft: false,
               channel: params.channel,
               providerOverride: params.provider,
+              preloaded: preloadedEmail,
             };
             break;
           }
@@ -2716,6 +2995,28 @@ export async function batchMessageUsers(
           }
         } else {
           const { error } = messageResult;
+          if (error.type === InternalEventType.MessageSkipped) {
+            let reason: string;
+            switch (error.variant.type) {
+              case MessageSkippedType.MissingIdentifier:
+                reason = `Missing identifier: ${error.variant.identifierKey}`;
+                break;
+              case MessageSkippedType.SubscriptionState:
+                reason = "User does not satisfy subscription group requirements";
+                break;
+              default:
+                assertUnreachable(error.variant);
+            }
+            return [
+              {
+                userId: user.id,
+                type: BatchMessageUsersResultTypeEnum.Skipped,
+                messageId,
+                reason,
+              },
+              messageResult,
+            ] satisfies MessageSendResultWithResponseItem;
+          }
           if (isNonRetryableError(error)) {
             return [
               {
@@ -2727,25 +3028,13 @@ export async function batchMessageUsers(
               messageResult,
             ] satisfies MessageSendResultWithResponseItem;
           }
-          let errorMessage: string;
-          switch (error.variant.type) {
-            case MessageSkippedType.MissingIdentifier:
-              errorMessage = `Missing identifier: ${error.variant.identifierKey}`;
-              break;
-            case MessageSkippedType.SubscriptionState:
-              errorMessage =
-                "User does not satisfy subscription group requirements";
-              break;
-            default:
-              assertUnreachable(error.variant);
-          }
           return [
             {
               userId: user.id,
               type: BatchMessageUsersResultTypeEnum.RetryableError,
               messageId,
               error: {
-                message: errorMessage,
+                message: "Retryable message delivery failure",
               },
             },
             messageResult,
@@ -2777,7 +3066,8 @@ export async function batchMessageUsers(
           null,
         ] satisfies MessageSendResultWithResponseItem;
       }
-    });
+      }),
+    );
 
   // Wait for all messages to be processed
   const messageResults = await Promise.all(messagePromises);

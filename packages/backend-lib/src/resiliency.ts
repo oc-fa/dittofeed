@@ -90,14 +90,23 @@ function observeWorkspaceComputeLatencyInner({
 // eslint-disable-next-line @typescript-eslint/no-empty-function
 export async function observeWorkspaceComputeLatency() {}
 
+const PUBLIC_SIGNALS_INTERVAL_MS = 24 * 60 * 60 * 1000;
+let lastPublicSignalsEmittedAt = 0;
+
 async function emitPublicSignals({ workspaces }: { workspaces: Workspace[] }) {
+  const now = Date.now();
+  if (now - lastPublicSignalsEmittedAt < PUBLIC_SIGNALS_INTERVAL_MS) {
+    return;
+  }
+  lastPublicSignalsEmittedAt = now;
+
   const [userCountsRes, messageCountsRes] = await Promise.all([
     chQuery({
-      query: `select workspace_id, uniq(user_id) as count from user_events_v2 group by workspace_id`,
+      query: `select workspace_id, uniq(user_id) as count from computed_property_assignments_v2 group by workspace_id`,
       format: "JSONEachRow",
     }),
     chQuery({
-      query: `select workspace_id, uniq(message_id) as count from user_events_v2 where event = 'DFInternalMessageSent'group by workspace_id`,
+      query: `select workspace_id, uniq(message_id) as count from internal_events where event = 'DFInternalMessageSent' group by workspace_id`,
       format: "JSONEachRow",
     }),
   ]);

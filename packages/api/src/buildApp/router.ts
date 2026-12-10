@@ -11,6 +11,7 @@ import computedPropertiesController from "../controllers/computedPropertiesContr
 import contentController from "../controllers/contentController";
 import debugController from "../controllers/debugController";
 import deliveriesController from "../controllers/deliveriesController";
+import emailChannelsController from "../controllers/emailChannelsController";
 import eventsController from "../controllers/eventsController";
 import groupsController from "../controllers/groupsController";
 import indexController from "../controllers/indexController";
@@ -33,6 +34,7 @@ import viewInBrowserController from "../controllers/viewInBrowserController";
 import webhooksController from "../controllers/webhooksController";
 import { BuildAppOpts } from "../types";
 import adminAuth from "./adminAuth";
+import rbac from "./rbac";
 import requestContext from "./requestContext";
 
 export default async function router(
@@ -48,7 +50,8 @@ export default async function router(
         logger().info("registering authentication");
         await opts.registerAuthentication(f);
       }
-      await fastify.register(requestContext);
+      await f.register(requestContext);
+      await f.register(rbac);
 
       await Promise.all([
         f.register(analysisController, { prefix: "/analysis" }),
@@ -76,6 +79,9 @@ export default async function router(
         f.register(deliveriesController, {
           prefix: "/deliveries",
         }),
+        f.register(emailChannelsController, {
+          prefix: "/email-channels",
+        }),
         f.register(apiKeyController, { prefix: "/admin-keys" }),
         f.register(usersController, { prefix: "/users" }),
         f.register(groupsController, { prefix: "/groups" }),
@@ -83,15 +89,16 @@ export default async function router(
         f.register(computedPropertiesController, {
           prefix: "/computed-properties",
         }),
-        // mount redundant webhooks controller at root level for backwards
-        // compatibility. this is the one exception to this route namespace being auth'd.
-        f.register(webhooksController, { prefix: "/webhooks" }),
       ]);
     },
     {
       prefix: "/api",
     },
   );
+
+  // mount redundant webhooks controller at /api/webhooks for backwards compatibility
+  // without user-session requestContext auth (verified via provider webhook signatures).
+  await fastify.register(webhooksController, { prefix: "/api/webhooks" });
 
   // endpoints without standard authorization
   await fastify.register(
@@ -127,6 +134,7 @@ export default async function router(
           prefix: "/subscription-groups",
         }),
         f.register(settingsController, { prefix: "/settings" }),
+        f.register(emailChannelsController, { prefix: "/email-channels" }),
         f.register(deliveriesController, { prefix: "/deliveries" }),
         f.register(componentConfigurationsController, {
           prefix: "/component-configurations",
